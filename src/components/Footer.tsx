@@ -6,7 +6,8 @@ export default function Footer() {
   const pathname = usePathname();
   if (
     pathname?.startsWith("/medical-guides") ||
-    pathname?.startsWith("/inquiry-chat")
+    pathname?.startsWith("/inquiry-chat") ||
+    pathname?.startsWith("/skeletal-animation")
   ) {
     return null;
   }

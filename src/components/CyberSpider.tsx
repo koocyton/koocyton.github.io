@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 
 type Point = { x: number; y: number };
 type Mode = "idle" | "track" | "home" | "rest" | "repair" | "flower";
@@ -338,6 +339,7 @@ function drawLaser(ctx: CanvasRenderingContext2D, from: Point, to: Point, time: 
 }
 
 export default function CyberSpider() {
+  const editor = usePathname()?.startsWith("/skeletal-animation");
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [active, setActive] = useState(false);
 
@@ -350,7 +352,7 @@ export default function CyberSpider() {
   }, []);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || editor) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
@@ -736,9 +738,9 @@ export default function CyberSpider() {
       document.documentElement.removeEventListener("pointerleave", onLeave);
       document.removeEventListener("mouseleave", onLeave);
     };
-  }, [active]);
+  }, [active, editor]);
 
-  if (!active) return null;
+  if (!active || editor) return null;
 
   return <canvas ref={canvasRef} aria-hidden className="pointer-events-none fixed inset-0 z-[70]" />;
 }
