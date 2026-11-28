@@ -8,7 +8,7 @@ import * as T from "three";
 // Compile only the pure animation modules to a temporary ESM directory. This
 // keeps the checks runnable with the repository's existing Node/TS dependencies.
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "motion-tests-"));
-const modules = ["rig", "presets", "motion-data", "retarget", "demo"];
+const modules = ["rig", "calibration", "presets", "motion-data", "retarget", "demo"];
 try {
   for (const name of modules) {
     const source = fs.readFileSync(

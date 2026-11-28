@@ -10,6 +10,16 @@ import { createDemo } from "./demo";
 import { loadMotion, type MotionData } from "./motion-data";
 import { HumanoidRetargeter } from "./retarget";
 import {
+  analyzeRig,
+  characterFrame,
+  defaultCalibration,
+  readCalibrationDocument,
+  applyPoseOffsets,
+  type RigCalibration,
+  type RigAnalysis,
+  type CalibrationDocument,
+} from "./calibration";
+import {
   autoMap,
   PRESETS,
   type Mapping,
@@ -22,6 +32,9 @@ export type ModelInfo = {
   name: string;
   bones: { id: string; name: string; depth: number }[];
   mapping: Mapping;
+  analysis: RigAnalysis;
+  calibration: RigCalibration;
+  embeddedCalibration?: CalibrationDocument;
   meshes: number;
   vertices: number;
   originalClips: { id: string; name: string; duration: number }[];
@@ -88,6 +101,9 @@ export class MotionEngine {
   private selected = "";
   private motionCache = new Map<string, MotionData>();
   private retargeter: HumanoidRetargeter | null = null;
+  private calibrationPreview = false;
+  private poseVersion = 0;
+  private fingerprint = "";
   private characterFrame = new THREE.Quaternion();
 
   constructor(private host: HTMLElement) {
@@ -154,6 +170,7 @@ export class MotionEngine {
     let lastPoseTime = Number.NaN;
     let lastPoseSettings: MotionSettings | null = null;
     let lastPoseClip: THREE.AnimationClip | null = null;
+    let lastPoseVersion = -1;
     const tick = (now: number) => {
       if (this.disposed) return;
       const dt = Math.max(0, Math.min((now - last) / 1000, 0.25));
@@ -171,12 +188,14 @@ export class MotionEngine {
       if (
         this.time !== lastPoseTime ||
         this.settings !== lastPoseSettings ||
-        this.activeClip !== lastPoseClip
+        this.activeClip !== lastPoseClip ||
+        this.poseVersion !== lastPoseVersion
       ) {
         this.evaluate(this.time);
         lastPoseTime = this.time;
         lastPoseSettings = this.settings;
         lastPoseClip = this.activeClip;
+        lastPoseVersion = this.poseVersion;
       }
       if (this.selected) {
         const b = this.bones.find((b) => b.uuid === this.selected);
@@ -327,26 +346,35 @@ export class MotionEngine {
     this.wrapper.updateMatrixWorld(true);
     for (const b of this.bones)
       this.rest.set(b.uuid, { q: b.quaternion.clone(), p: b.position.clone() });
-    const mapping = autoMap(this.bones.map((b) => b.name));
-    const left = this.bones.find((b) => b.name === mapping.leftUpperLeg);
-    const right = this.bones.find((b) => b.name === mapping.rightUpperLeg);
-    this.characterFrame.identity();
-    if (left && right) {
-      const lateral = left
-        .getWorldPosition(new THREE.Vector3())
-        .sub(right.getWorldPosition(new THREE.Vector3()));
-      lateral.y = 0;
-      if (lateral.lengthSq() > 0.000001) {
-        lateral.normalize();
-        const up = new THREE.Vector3(0, 1, 0);
-        const forward = new THREE.Vector3()
-          .crossVectors(lateral, up)
-          .normalize();
-        this.characterFrame.setFromRotationMatrix(
-          new THREE.Matrix4().makeBasis(lateral, up, forward),
-        );
+    const analysis = analyzeRig(
+      model,
+      this.bones,
+      undefined,
+      defaultCalibration(),
+      this.wrapper.scale.x,
+      this.modelHeight * this.wrapper.scale.x,
+    );
+    const mapping = analysis.mapping;
+    this.fingerprint = analysis.fingerprint;
+    let embeddedCalibration: CalibrationDocument | undefined;
+    model.traverse((o) => {
+      if (!embeddedCalibration && o.userData.motionLab?.calibration) {
+        try {
+          const doc = readCalibrationDocument(
+            o.userData.motionLab.calibration,
+            this.bones.map((b) => b.name),
+          );
+          if (doc.fingerprint === analysis.fingerprint)
+            embeddedCalibration = doc;
+        } catch {
+          /* A malformed optional profile must not prevent model import. */
+        }
       }
-    }
+    });
+    const profile = defaultCalibration(name.replace(/\.glb$/i, ""));
+    this.calibrationPreview = false;
+    this.poseVersion++;
+    this.characterFrame.copy(characterFrame(this.bones, mapping, profile));
     this.helper = new THREE.SkeletonHelper(model);
     this.helper.visible = false;
     (this.helper.material as THREE.LineBasicMaterial).depthTest = false;
@@ -369,6 +397,9 @@ export class MotionEngine {
         return { id: b.uuid, name: b.name, depth };
       }),
       mapping,
+      analysis,
+      calibration: profile,
+      embeddedCalibration,
       meshes,
       vertices,
       originalClips: animations.map((c) => ({
@@ -392,7 +423,9 @@ export class MotionEngine {
   configure(settings: MotionSettings) {
     const mappingChanged =
       JSON.stringify(this.settings?.mapping) !==
-      JSON.stringify(settings.mapping);
+        JSON.stringify(settings.mapping) ||
+      this.settings?.calibration?.forward !== settings.calibration?.forward ||
+      this.settings?.calibration?.yaw !== settings.calibration?.yaw;
     this.settings = settings;
     if (mappingChanged) {
       const previous = [...this.objectRest.keys()].map((o) => ({
@@ -404,12 +437,16 @@ export class MotionEngine {
       }));
       this.restoreObjects();
       this.model?.updateMatrixWorld(true);
+      this.characterFrame.copy(
+        characterFrame(this.bones, settings.mapping, settings.calibration),
+      );
       this.retargeter = this.model
         ? new HumanoidRetargeter(
             this.model,
             this.bones,
             settings.mapping,
             this.characterFrame,
+            this.modelHeight * this.wrapper.scale.x,
           )
         : null;
       for (const { o, p, q, s, morph } of previous) {
@@ -422,6 +459,49 @@ export class MotionEngine {
     }
     if (!this.activeClip) this.duration = settings.duration;
     this.time = Math.min(this.time, this.duration);
+  }
+  analyze(mapping: Mapping, profile?: RigCalibration): RigAnalysis {
+    if (!this.model) throw Error("请先导入角色。");
+    const previous = [...this.objectRest.keys()].map((o) => ({
+      o,
+      p: o.position.clone(),
+      q: o.quaternion.clone(),
+      s: o.scale.clone(),
+      morph: (o as THREE.Mesh).morphTargetInfluences?.slice(),
+    }));
+    try {
+      this.restoreObjects();
+      this.model.updateMatrixWorld(true);
+      return analyzeRig(
+        this.model,
+        this.bones,
+        mapping,
+        profile,
+        this.wrapper.scale.x,
+        this.modelHeight * this.wrapper.scale.x,
+      );
+    } finally {
+      for (const { o, p, q, s, morph } of previous) {
+        o.position.copy(p);
+        o.quaternion.copy(q);
+        o.scale.copy(s);
+        if (morph) (o as THREE.Mesh).morphTargetInfluences = morph;
+      }
+      this.model.updateMatrixWorld(true);
+    }
+  }
+  setCalibrationPreview(bindPose: boolean) {
+    this.calibrationPreview = bindPose;
+    this.poseVersion++;
+  }
+  calibrationDocument(): CalibrationDocument {
+    return {
+      version: 1,
+      kind: "motion-lab-calibration",
+      fingerprint: this.fingerprint,
+      mapping: { ...this.settings?.mapping },
+      calibration: this.settings?.calibration ?? defaultCalibration(),
+    };
   }
   useClip(clip: THREE.AnimationClip | null) {
     this.mixer?.stopAllAction();
@@ -486,6 +566,27 @@ export class MotionEngine {
   }
   evaluate(time: number) {
     if (!this.model || !this.settings) return;
+    if (this.calibrationPreview) {
+      this.restoreObjects();
+      this.model.updateMatrixWorld(true);
+      const profile = this.settings.calibration,
+        hip = this.bones.find((b) => b.name === this.settings?.mapping.hips);
+      if (hip?.parent && profile?.groundOffset) {
+        const pos = hip
+          .getWorldPosition(new THREE.Vector3())
+          .add(
+            new THREE.Vector3(
+              0,
+              profile.groundOffset * this.modelHeight * this.wrapper.scale.x,
+              0,
+            ),
+          );
+        hip.position.copy(hip.parent.worldToLocal(pos));
+      }
+      applyPoseOffsets(this.bones, this.settings.mapping, profile);
+      this.model.updateMatrixWorld(true);
+      return;
+    }
     if (this.mixer) {
       // Remove only the previous additive edit. Mixer caches unchanged properties,
       // so resetting every node to bind pose here would erase paused animations.
@@ -516,6 +617,7 @@ export class MotionEngine {
     this.model.updateMatrixWorld(true);
   }
   bake(name: string): THREE.AnimationClip {
+    if (this.calibrationPreview) throw Error("请先完成角色校准，再制作动画。");
     if (!this.model || !this.bones.length || !this.settings)
       throw new Error("模型需要已有骨骼，才能生成动画。");
     const preset = PRESETS.find((p) => p.id === this.settings!.preset);
@@ -669,6 +771,7 @@ export class MotionEngine {
         version: 2,
         coordinateSystem: "glTF",
         boneMap: this.settings?.mapping,
+        calibration: this.calibrationDocument(),
         clips: metadata,
       };
       const exporter = new GLTFExporter().register((writer) => ({

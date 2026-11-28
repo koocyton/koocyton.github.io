@@ -17,6 +17,7 @@ export type MotionDescriptor = {
 export const LIBRARY = manifest as unknown as {
   version: number;
   fps: number;
+  positionStride: number;
   rigs: Record<string, SourceRig>;
   clips: Record<string, MotionDescriptor>;
 };
@@ -31,13 +32,16 @@ export class MotionData {
   ) {
     this.rig = LIBRARY.rigs[descriptor.rig];
     const qcount = descriptor.frames * this.rig.joints.length * 4;
-    if (buffer.byteLength !== qcount * 2 + descriptor.frames * 18 * 4)
+    if (
+      buffer.byteLength !==
+      qcount * 2 + descriptor.frames * LIBRARY.positionStride * 4
+    )
       throw Error("动作数据不完整，请重新加载动作。");
     this.rotations = new Int16Array(buffer, 0, qcount);
     this.positions = new Float32Array(
       buffer,
       qcount * 2,
-      descriptor.frames * 18,
+      descriptor.frames * LIBRARY.positionStride,
     );
     this.rig.joints.forEach((j, i) => this.indices.set(j.role, i));
   }
@@ -58,9 +62,12 @@ export class MotionData {
       a = Math.floor(f),
       b = Math.min(a + 1, this.descriptor.frames - 1);
     return out
-      .fromArray(this.positions, a * 18 + index * 3)
+      .fromArray(this.positions, a * LIBRARY.positionStride + index * 3)
       .lerp(
-        new T.Vector3().fromArray(this.positions, b * 18 + index * 3),
+        new T.Vector3().fromArray(
+          this.positions,
+          b * LIBRARY.positionStride + index * 3,
+        ),
         f - a,
       );
   }
@@ -73,7 +80,9 @@ export async function loadMotion(asset: string) {
       const descriptor = LIBRARY.clips[asset];
       if (!descriptor) throw Error("找不到动作资源。");
       const response = await fetch(
-        "/skeletal-animation/motions/" + descriptor.file,
+        "/skeletal-animation/motions/" +
+          descriptor.file +
+          `?v=${LIBRARY.version}`,
       );
       if (!response.ok) throw Error("动作资源加载失败，请重试。");
       return new MotionData(descriptor, await response.arrayBuffer());

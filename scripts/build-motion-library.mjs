@@ -28,6 +28,7 @@ const args = Object.fromEntries(
 );
 if (!args.ual1 || !args.ual2 || !args.kaykit)
   throw Error("Provide --ual1, --ual2 and --kaykit paths.");
+const POSITION_STRIDE = 36;
 const output = path.resolve("public/skeletal-animation/motions");
 fs.mkdirSync(output, { recursive: true });
 const rigs = {},
@@ -185,9 +186,13 @@ for (const item of CATALOG) {
     const frames = Math.max(2, Math.ceil(clip.duration * 30) + 1),
       jointCount = source.mapped.length;
     const qbytes = frames * jointCount * 4 * 2,
-      buffer = new ArrayBuffer(qbytes + frames * 18 * 4);
+      buffer = new ArrayBuffer(qbytes + frames * POSITION_STRIDE * 4);
     const quaternions = new Int16Array(buffer, 0, frames * jointCount * 4);
-    const positions = new Float32Array(buffer, qbytes, frames * 18);
+    const positions = new Float32Array(
+      buffer,
+      qbytes,
+      frames * POSITION_STRIDE,
+    );
     const mixer = new T.AnimationMixer(source.root),
       action = mixer.clipAction(clip);
     action.setLoop(T.LoopOnce, 1);
@@ -216,14 +221,22 @@ for (const item of CATALOG) {
         "rightFoot",
         "leftLowerLeg",
         "rightLowerLeg",
+        null,
+        "leftHand",
+        "rightHand",
+        "leftLowerArm",
+        "rightLowerArm",
+        "leftUpperArm",
+        "rightUpperArm",
       ].forEach((role, j) => {
+        if (!role) return;
         const v = source
           .get(role)
           .getWorldPosition(new T.Vector3())
           .sub(source.hipBind)
           .applyQuaternion(source.inverse)
           .divideScalar(source.legLength);
-        v.toArray(positions, f * 18 + j * 3);
+        v.toArray(positions, f * POSITION_STRIDE + j * 3);
       });
       if (source.rootBone) {
         source.rootBone
@@ -231,21 +244,21 @@ for (const item of CATALOG) {
           .sub(source.rootBind)
           .applyQuaternion(source.inverse)
           .divideScalar(source.legLength)
-          .toArray(positions, f * 18 + 15);
+          .toArray(positions, f * POSITION_STRIDE + 15);
       }
     }
     // Rigs without a moving root: extract only net horizontal travel, retaining hip sway.
     const travel = new T.Vector3(
-      positions[(frames - 1) * 18 + 15],
+      positions[(frames - 1) * POSITION_STRIDE + 15],
       0,
-      positions[(frames - 1) * 18 + 17],
+      positions[(frames - 1) * POSITION_STRIDE + 17],
     );
     if (travel.lengthSq() < 1e-8) {
-      const dx = positions[(frames - 1) * 18] - positions[0],
-        dz = positions[(frames - 1) * 18 + 2] - positions[2];
+      const dx = positions[(frames - 1) * POSITION_STRIDE] - positions[0],
+        dz = positions[(frames - 1) * POSITION_STRIDE + 2] - positions[2];
       for (let f = 0; f < frames; f++) {
-        positions[f * 18 + 15] = (dx * f) / (frames - 1);
-        positions[f * 18 + 17] = (dz * f) / (frames - 1);
+        positions[f * POSITION_STRIDE + 15] = (dx * f) / (frames - 1);
+        positions[f * POSITION_STRIDE + 17] = (dz * f) / (frames - 1);
       }
     }
     fs.writeFileSync(
@@ -284,7 +297,14 @@ for (const item of CATALOG) {
 }
 fs.writeFileSync(
   path.join(output, "library.json"),
-  JSON.stringify({ version: 2, fps: 30, rigs, clips, presets: CATALOG }),
+  JSON.stringify({
+    version: 3,
+    fps: 30,
+    positionStride: POSITION_STRIDE,
+    rigs,
+    clips,
+    presets: CATALOG,
+  }),
 );
 fs.writeFileSync(
   path.join(output, "provenance.json"),

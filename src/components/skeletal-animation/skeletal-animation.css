@@ -2244,3 +2244,756 @@
     margin-right: 15px;
   }
 }
+/* A character setup workspace keeps the model visible while calibrating. */
+.sa-character-card {
+  margin: 18px 16px 0;
+  padding: 16px;
+  border: 1px solid #5c6140;
+  border-radius: 9px;
+  background: linear-gradient(140deg, #303725, #242c21);
+}
+.sa-character-card.is-confirmed {
+  border-color: #475e3c;
+  background: linear-gradient(140deg, #293a26, #202b20);
+}
+.sa-character-card-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  color: #d0dfbe;
+  font-size: 14px;
+}
+.sa-character-card-title > span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.sa-character-card-title small {
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #514e2f;
+  color: #e2d7a1;
+}
+.sa-character-card.is-confirmed small {
+  background: #3b5130;
+  color: #c4e9a4;
+}
+.sa-character-card > strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  color: #e0ebd8;
+}
+.sa-character-card > p {
+  font-size: 12px;
+  line-height: 1.8;
+  color: #a8b69b;
+  margin: 6px 0 12px;
+}
+.sa-character-card-stats {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: #a7c094;
+  margin-bottom: 12px;
+}
+.sa-character-card > .sa-button {
+  width: 100%;
+  padding: 8px;
+  font-size: 13px !important;
+  border-color: #61784b !important;
+  background: #3a4d2e;
+  color: #d1e8bb;
+}
+.sa-character-card > .sa-button:hover {
+  background: #4b633b;
+}
+.sa-app.is-calibrating .sa-workspace {
+  grid-template-columns: 246px minmax(280px, 1fr) 414px;
+}
+.sa-app.is-calibrating .sa-timeline {
+  opacity: 0.5;
+}
+.sa-calibration {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: #1d2520;
+  border-left: 1px solid #43533d;
+  overflow: hidden;
+  color: #dae6d4;
+}
+.sa-cal-header {
+  height: 91px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 22px;
+  flex-shrink: 0;
+  border-bottom: 1px solid #344331;
+  background: #222d23;
+}
+.sa-cal-header h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 7px 0 0;
+  font-size: 22px;
+  font-weight: 550;
+  letter-spacing: -0.4px;
+}
+.sa-cal-header .sa-tag {
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.sa-cal-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0;
+  flex-shrink: 0;
+  border-bottom: 1px solid #354331;
+  padding: 0 15px;
+  background: #202a21;
+}
+.sa-cal-tabs button {
+  background: none;
+  padding: 14px 0;
+  color: #96ab8e;
+  font-size: 14px;
+  position: relative;
+}
+.sa-cal-tabs button.active {
+  color: var(--sa-lime);
+}
+.sa-cal-tabs button.active:after {
+  content: "";
+  position: absolute;
+  bottom: -1px;
+  left: 14px;
+  right: 14px;
+  height: 2px;
+  background: var(--sa-lime);
+}
+.sa-cal-scroll {
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+  padding: 18px 20px 24px;
+}
+.sa-cal-preview {
+  padding: 12px;
+  border: 1px solid #3c5037;
+  border-radius: 7px;
+  background: #273423;
+  margin-bottom: 17px;
+}
+.sa-cal-preview > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: #c5dbb3;
+}
+.sa-cal-preview > p {
+  font-size: 12px;
+  line-height: 1.7;
+  color: #95ab88;
+  margin: 9px 0 0;
+}
+.sa-cal-segment {
+  display: flex;
+  gap: 3px;
+  background: #192317;
+  border: 1px solid #405737;
+  border-radius: 5px;
+  padding: 3px;
+  margin-top: 10px;
+}
+.sa-cal-segment button {
+  flex: 1;
+  background: none;
+  color: #9eb48f;
+  padding: 6px 5px;
+  border-radius: 3px;
+  font-size: 13px;
+}
+.sa-cal-segment button.active {
+  background: #486039;
+  color: #e1f2d1;
+}
+.sa-cal-overview {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding-bottom: 16px;
+}
+.sa-cal-overview > div {
+  flex: 1;
+  min-width: 0;
+}
+.sa-cal-overview strong {
+  display: block;
+  font:
+    38px/1.4 ui-monospace,
+    monospace;
+  font-weight: 400;
+  color: #d3ecc0;
+  margin-top: 7px;
+  letter-spacing: -2px;
+}
+.sa-cal-overview strong > small {
+  font-size: 15px;
+  color: #78936a;
+  letter-spacing: 0;
+}
+.sa-cal-overview p {
+  font-size: 13px;
+  color: #95ae86;
+  margin: 0 0 14px;
+}
+.sa-cal-overview .sa-eyebrow {
+  font-size: 9px;
+  letter-spacing: 1px;
+}
+.sa-cal-legend {
+  display: block;
+  font-size: 11px;
+  line-height: 1.7;
+  color: #839a77;
+  margin-top: 10px;
+}
+.sa-cal-body {
+  width: 168px;
+  height: 200px;
+  flex-shrink: 0;
+  color: #4b6145;
+  background: radial-gradient(ellipse at center, #40513733, transparent 73%);
+}
+.sa-cal-body text {
+  font-size: 10px;
+  fill: #8da17e;
+}
+.sa-cal-node {
+  cursor: pointer;
+  outline: none;
+  fill: #3d4a38;
+  stroke: #6e8560;
+  stroke-width: 1.5;
+}
+.sa-cal-node .hit-area {
+  fill: transparent;
+  stroke: none;
+}
+.sa-cal-node.mapped {
+  fill: #89ab6b;
+  stroke: #b8d39c;
+}
+.sa-cal-node.selected,
+.sa-cal-node:focus-visible {
+  fill: #e8fbcf;
+  stroke: #daf7b7;
+  stroke-width: 3;
+  filter: drop-shadow(0 0 5px #bef38766);
+}
+.sa-cal-node.error {
+  fill: #c6936a;
+  stroke: #f0b88b;
+}
+.sa-cal-group-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  background: #182116;
+  border: 1px solid #35492e;
+  border-radius: 6px;
+  margin-bottom: 12px;
+}
+.sa-cal-group-tabs button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 1px;
+  border-radius: 3px;
+  background: none;
+  color: #93aa86;
+  padding: 6px 3px;
+  font-size: 13px;
+}
+.sa-cal-group-tabs button small {
+  font:
+    10px ui-monospace,
+    monospace;
+  color: #708b64;
+}
+.sa-cal-group-tabs button.active {
+  background: #354c2a;
+  color: #dcf0cb;
+}
+.sa-cal-group-tabs button.active small {
+  color: #a2c38b;
+}
+.sa-cal-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #8aa17c;
+  border: 1px solid #3a4d33;
+  border-radius: 5px;
+  background: #192317;
+  padding: 8px 10px;
+  margin-bottom: 12px;
+}
+.sa-cal-search input {
+  min-width: 0;
+  width: 100%;
+  outline: 0;
+  border: 0;
+  background: none;
+  color: #c9dbbd;
+  font-size: 13px;
+}
+.sa-cal-mapping-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.sa-cal-mapping-fields > label {
+  display: block;
+  padding: 11px;
+  border: 1px solid #354831;
+  background: #202b1e;
+  border-radius: 6px;
+}
+.sa-cal-mapping-fields > label.selected {
+  border-color: #728d57;
+  background: #2d3c26;
+}
+.sa-cal-mapping-fields > label.has-error {
+  border-color: #bd8c59;
+}
+.sa-cal-mapping-fields > label > span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  gap: 6px;
+}
+.sa-cal-mapping-fields > label > span > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  background: none;
+  color: #d5e6c8;
+  font-size: 14px;
+}
+.sa-cal-mapping-fields > label > span > button > svg {
+  color: #8caa75;
+}
+.sa-cal-origin {
+  font-size: 11px;
+  color: #8ea780;
+}
+.sa-cal-origin.origin-position {
+  color: #d5bd83;
+}
+.sa-cal-origin.origin-manual {
+  color: #92c7c0;
+}
+.sa-cal-origin.origin-missing {
+  color: #c5a88c;
+}
+.sa-calibration select {
+  width: 100%;
+  min-width: 0;
+  appearance: none;
+  color: #c9dfbb;
+  border: 1px solid #47623a;
+  border-radius: 5px;
+  background: #192616
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m3 4 3 3 3-3' fill='none' stroke='%239eaf94'/%3E%3C/svg%3E")
+    no-repeat right 10px center;
+  padding: 9px 30px 9px 10px;
+  font-size: 13px;
+}
+.sa-calibration input[type="text"],
+.sa-cal-field > input {
+  border: 1px solid #47623a;
+  background: #192616;
+  color: #d3e6c5;
+  border-radius: 5px;
+  padding: 9px 10px;
+  width: 100%;
+  outline: 0;
+  min-width: 0;
+}
+.sa-cal-note {
+  display: flex;
+  gap: 8px;
+  margin: 17px 0 0;
+  color: #a6bc98;
+}
+.sa-cal-note > svg {
+  margin-top: 3px;
+}
+.sa-cal-note p {
+  font-size: 12px;
+  line-height: 1.8;
+  margin: 0;
+  color: #8ea680;
+}
+.sa-cal-section {
+  padding: 2px 0 21px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid #34472e;
+}
+.sa-cal-section h3,
+.sa-cal-check h3 {
+  font-size: 15px;
+  font-weight: 500;
+  margin: 0 0 10px;
+  color: #d7e8ca;
+}
+.sa-cal-section > p,
+.sa-cal-check > p {
+  font-size: 13px;
+  line-height: 1.8;
+  color: #97ae8b;
+  margin: 0 0 13px;
+}
+.sa-cal-section .sa-toggle-row {
+  margin: 0 0 10px;
+  font-size: 14px !important;
+}
+.sa-cal-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sa-cal-section-title > button {
+  padding: 0 0 9px;
+  background: none;
+  color: #aecb97;
+  font-size: 12px;
+}
+.sa-cal-section-title > h3 {
+  margin-right: auto;
+}
+.sa-cal-measure-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.sa-cal-measure-grid > div {
+  padding: 11px;
+  background: #253420;
+  border: 1px solid #3a5130;
+  border-radius: 6px;
+  position: relative;
+}
+.sa-cal-measure-grid span {
+  display: block;
+  font-size: 12px;
+  color: #9cb68b;
+  line-height: 1.6;
+  margin-bottom: 4px;
+}
+.sa-cal-measure-grid strong {
+  font:
+    20px ui-monospace,
+    monospace;
+  font-weight: 400;
+  color: #c9e2b5;
+  letter-spacing: -0.3px;
+}
+.sa-cal-measure-grid small {
+  font-size: 10px;
+  color: #79986a;
+  margin-left: 5px;
+}
+.sa-cal-slider {
+  display: block;
+  margin-top: 17px;
+}
+.sa-cal-slider > span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: #bbd2ab;
+  font-size: 14px;
+  margin-bottom: 12px;
+}
+.sa-cal-slider output {
+  font:
+    12px ui-monospace,
+    monospace;
+  color: #cce5b5;
+  white-space: nowrap;
+  background: #314729;
+  border-radius: 3px;
+  padding: 2px 6px;
+}
+.sa-cal-slider input {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 4px;
+  background: #465f39;
+  border-radius: 3px;
+  accent-color: var(--sa-lime);
+  cursor: pointer;
+  display: block;
+  margin: 10px 0 6px;
+}
+.sa-cal-slider input::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  border: 2px solid #deefc3;
+  background: var(--sa-lime);
+  border-radius: 50%;
+}
+.sa-cal-slider input::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 1px solid #deefc3;
+  background: var(--sa-lime);
+  border-radius: 50%;
+}
+.sa-cal-field {
+  font-size: 13px;
+  color: #acc69b;
+  display: block;
+  margin: 14px 0;
+}
+.sa-cal-field > select,
+.sa-cal-field > input {
+  display: block;
+  margin-top: 7px;
+}
+.sa-cal-check {
+  background: #263521;
+  border: 1px solid #435c35;
+  border-radius: 7px;
+  padding: 14px;
+  margin-bottom: 22px;
+}
+.sa-cal-check h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  margin-bottom: 7px;
+}
+.sa-cal-check h3 small {
+  margin-left: auto;
+  font-size: 11px;
+  color: #c3b182;
+  white-space: nowrap;
+}
+.sa-cal-check > p {
+  font-size: 12px;
+  margin: 0;
+}
+.sa-cal-check ul {
+  margin: 7px 0 0;
+  padding-left: 17px;
+  max-height: 170px;
+  overflow: auto;
+}
+.sa-cal-check li {
+  font-size: 12px;
+  line-height: 1.8;
+  color: #c4b28b;
+  margin: 4px 0;
+}
+.sa-cal-check li.error {
+  color: #edb288;
+}
+.sa-cal-file-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sa-cal-reset {
+  display: block;
+  background: none;
+  color: #8da67d;
+  font-size: 12px !important;
+  margin-top: 16px;
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.sa-cal-profile {
+  border-bottom: 0;
+  margin-bottom: 0;
+  padding-bottom: 0;
+}
+.sa-cal-footer {
+  flex-shrink: 0;
+  border-top: 1px solid #435d37;
+  padding: 13px 18px 16px;
+  background: #23301f;
+  box-shadow: 0 -8px 20px #0c140d33;
+}
+.sa-cal-footer > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 11px;
+  font-size: 11px;
+  color: #a3be90;
+}
+.sa-cal-footer > div:last-child {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.sa-cal-footer > div:last-child > .sa-primary {
+  flex: 1;
+}
+.sa-cal-footer .sa-button {
+  font-size: 13px !important;
+}
+@media (max-width: 1180px) {
+  .sa-app.is-calibrating .sa-workspace {
+    grid-template-columns: 210px minmax(240px, 1fr) 375px;
+  }
+  .sa-cal-scroll {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .sa-cal-overview {
+    gap: 13px;
+  }
+  .sa-cal-body {
+    width: 150px;
+    height: 190px;
+  }
+  .sa-cal-overview strong {
+    font-size: 33px;
+  }
+}
+@media (max-width: 900px) {
+  .sa-app.is-calibrating .sa-workspace {
+    display: grid;
+    grid-template-columns: minmax(240px, 1fr) 370px;
+  }
+  .sa-app.is-calibrating .sa-library {
+    display: none;
+  }
+  .sa-app.is-calibrating .sa-center {
+    grid-column: 1;
+    grid-row: 1;
+    height: calc(100dvh - 100px);
+    min-height: 540px;
+  }
+  .sa-app.is-calibrating .sa-calibration {
+    grid-column: 2;
+    grid-row: 1;
+    height: calc(100dvh - 100px);
+    min-height: 540px;
+  }
+  .sa-character-card {
+    margin-bottom: 18px;
+  }
+}
+@media (max-width: 650px) {
+  .sa-app.is-calibrating .sa-workspace {
+    display: flex;
+    flex-direction: column;
+  }
+  .sa-app.is-calibrating .sa-center {
+    height: 340px;
+    min-height: 340px;
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    order: 0;
+  }
+  .sa-app.is-calibrating .sa-timeline {
+    display: none;
+  }
+  .sa-app.is-calibrating .sa-calibration {
+    order: 1;
+    height: auto;
+    min-height: 600px;
+    overflow: visible;
+    border-left: 0;
+    padding-bottom: 96px;
+  }
+  .sa-app.is-calibrating .sa-cal-scroll {
+    overflow: visible;
+    flex: none;
+  }
+  .sa-cal-footer {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 10;
+    padding: 11px 16px;
+    background: #23301ff2;
+    backdrop-filter: blur(12px);
+  }
+  .sa-cal-header {
+    height: 86px;
+  }
+  .sa-cal-body {
+    width: 168px;
+    height: 200px;
+  }
+  .sa-cal-overview {
+    justify-content: center;
+    gap: 26px;
+  }
+  .sa-cal-overview > div {
+    max-width: 170px;
+  }
+  .sa-cal-slider input::-webkit-slider-thumb {
+    width: 16px;
+    height: 16px;
+  }
+  .sa-cal-mapping-fields > label {
+    padding: 12px;
+  }
+  .sa-calibration select {
+    font-size: 14px;
+    padding-top: 11px;
+    padding-bottom: 11px;
+  }
+  .sa-cal-header h2 {
+    font-size: 23px;
+  }
+  .sa-app.is-calibrating .sa-demo-pill {
+    bottom: 49px;
+  }
+  .sa-app.is-calibrating .sa-view-tools {
+    top: 48px;
+  }
+  .sa-app.is-calibrating .sa-model-label {
+    top: 50px;
+  }
+  .sa-app.is-calibrating .sa-viewport-title {
+    font-size: 12px;
+  }
+  .sa-cal-section > p {
+    font-size: 14px;
+  }
+  .sa-cal-check > p {
+    font-size: 13px;
+  }
+}

@@ -2,6 +2,7 @@ import * as T from "three";
 import { semanticMap, NEXT_JOINT, type Mapping } from "./rig";
 import { MotionData, oppositeRole, reflectQuaternion } from "./motion-data";
 import type { MotionSettings } from "./presets";
+import { defaultCalibration, applyPoseOffsets } from "./calibration";
 type Joint = {
   bone: T.Bone;
   role: string;
@@ -18,12 +19,15 @@ export class HumanoidRetargeter {
   readonly byRole = new Map<string, Joint>();
   readonly length: number;
   readonly hipBind: T.Vector3;
+  readonly lengths: Record<string, number> = {};
+  readonly bodyHeight: number;
   private inverse: T.Quaternion;
   constructor(
     private root: T.Object3D,
     bones: T.Bone[],
     mapping: Mapping,
     private frame: T.Quaternion,
+    meshHeight?: number,
   ) {
     this.inverse = frame.clone().invert();
     root.updateMatrixWorld(true);
@@ -102,6 +106,34 @@ export class HumanoidRetargeter {
       b = p("leftLowerLeg"),
       c = p("leftFoot");
     this.length = a && b && c ? a.distanceTo(b) + b.distanceTo(c) : 1;
+    const chain = (a: string, b: string, c: string) => {
+      const x = p(a),
+        y = p(b),
+        z = p(c);
+      return x && y && z ? x.distanceTo(y) + y.distanceTo(z) : this.length;
+    };
+    for (const side of ["left", "right"]) {
+      this.lengths[side + "Leg"] = chain(
+        side + "UpperLeg",
+        side + "LowerLeg",
+        side + "Foot",
+      );
+      this.lengths[side + "Arm"] = chain(
+        side + "UpperArm",
+        side + "LowerArm",
+        side + "Hand",
+      );
+    }
+    const l = p("leftUpperLeg"),
+      r = p("rightUpperLeg");
+    this.lengths.hipWidth = l && r ? l.distanceTo(r) : this.length * 0.25;
+    this.bodyHeight =
+      meshHeight ??
+      Math.max(
+        (p("head")?.y ?? this.length * 1.8) -
+          Math.min(p("leftFoot")?.y ?? 0, p("rightFoot")?.y ?? 0),
+        this.length,
+      );
   }
   private calibration(
     joint: Joint,
@@ -153,30 +185,58 @@ export class HumanoidRetargeter {
     if (!settings.rootMotion) {
       travel.y = 0;
     } else travel.set(0, 0, 0);
+    const profile = settings.calibration ?? defaultCalibration(),
+      g = profile.gains;
+    const sourcePos = (role: string) => {
+      const j = data.rig.joints.find((j) => j.role === role);
+      return j ? new T.Vector3().fromArray(j.position) : null;
+    };
+    const sourceLength = (side: string, part: "Leg" | "Arm") => {
+      const a = sourcePos(side + (part === "Leg" ? "UpperLeg" : "UpperArm")),
+        b = sourcePos(side + (part === "Leg" ? "LowerLeg" : "LowerArm")),
+        c = sourcePos(side + (part === "Leg" ? "Foot" : "Hand"));
+      return a && b && c
+        ? Math.max(a.distanceTo(b) + b.distanceTo(c), 1e-6)
+        : 1;
+    };
+    const legScale = (side: string) =>
+      (this.lengths[side + "Leg"] *
+        g[(side + "Leg") as "leftLeg" | "rightLeg"]) /
+      sourceLength(mirror ? (side === "left" ? "right" : "left") : side, "Leg");
+    const average = (legScale("left") + legScale("right")) / 2;
+    const sourceHipWidth =
+      sourcePos("leftUpperLeg")?.distanceTo(
+        sourcePos("rightUpperLeg") ?? new T.Vector3(),
+      ) ?? 0.25;
+    const width =
+      (this.lengths.hipWidth / Math.max(sourceHipWidth, 1e-6)) * g.hipWidth;
+    const rootScale = new T.Vector3(width, average * g.height, average);
+    const translatedTravel = travel.clone().multiply(rootScale);
+    const ground = new T.Vector3(0, profile.groundOffset * this.bodyHeight, 0);
     const effectorPosition = (targetRole: string, index: number) => {
       const sourceRole = mirror ? oppositeRole(targetRole) : targetRole;
-      const sourceRest = data.rig.joints.find(
-        (j) => j.role === sourceRole,
-      )?.position;
-      const rest = sourceRest
-        ? new T.Vector3().fromArray(sourceRest)
-        : new T.Vector3();
+      const rest = sourcePos(sourceRole) ?? new T.Vector3();
       if (mirror) rest.x *= -1;
+      const side = targetRole.startsWith("left") ? "left" : "right",
+        scale = legScale(side);
       const targetRest = this.byRole.get(targetRole)?.position ?? this.hipBind;
       return sampleVector(index)
         .sub(rest)
-        .sub(travel)
-        .multiplyScalar(this.length * settings.strength)
+        .multiply(new T.Vector3(width, scale * g.height, scale))
+        .sub(translatedTravel)
+        .multiplyScalar(settings.strength)
         .applyQuaternion(this.frame)
-        .add(targetRest);
+        .add(targetRest)
+        .add(ground);
     };
     const hip = this.byRole.get("hips");
     if (hip) {
       const displacement = sampleVector(0)
         .sub(travel)
-        .multiplyScalar(this.length * settings.strength)
+        .multiply(rootScale)
+        .multiplyScalar(settings.strength)
         .applyQuaternion(this.frame);
-      const world = this.hipBind.clone().add(displacement);
+      const world = this.hipBind.clone().add(displacement).add(ground);
       hip.bone.parent?.updateWorldMatrix(true, false);
       hip.bone.position.copy(
         hip.bone.parent ? hip.bone.parent.worldToLocal(world) : world,
@@ -237,6 +297,59 @@ export class HumanoidRetargeter {
         c.bone.updateWorldMatrix(false, true);
       }
     }
+    if (profile.armIK && data.positions.length / data.descriptor.frames >= 36) {
+      const shoulderL = this.byRole
+          .get("leftUpperArm")
+          ?.bone.getWorldPosition(new T.Vector3()),
+        shoulderR = this.byRole
+          .get("rightUpperArm")
+          ?.bone.getWorldPosition(new T.Vector3());
+      const center =
+        shoulderL && shoulderR
+          ? shoulderL.clone().add(shoulderR).multiplyScalar(0.5)
+          : null;
+      for (const side of ["left", "right"]) {
+        const a = this.byRole.get(side + "UpperArm"),
+          b = this.byRole.get(side + "LowerArm"),
+          c = this.byRole.get(side + "Hand");
+        if (!a || !b || !c) continue;
+        const sourceSide = mirror ? (side === "left" ? "right" : "left") : side;
+        const left = sourceSide === "left",
+          sourceShoulder = sampleVector(left ? 10 : 11),
+          hand = sampleVector(left ? 6 : 7),
+          elbow = sampleVector(left ? 8 : 9);
+        const scale =
+          (this.lengths[side + "Arm"] *
+            g[(side + "Arm") as "leftArm" | "rightArm"]) /
+          sourceLength(sourceSide, "Arm");
+        const anchor = a.bone.getWorldPosition(new T.Vector3());
+        if (center)
+          anchor.sub(center).multiplyScalar(g.shoulderWidth).add(center);
+        const goal = hand
+          .sub(sourceShoulder)
+          .multiplyScalar(scale)
+          .applyQuaternion(this.frame)
+          .add(anchor);
+        const pole = elbow
+          .sub(sourceShoulder)
+          .multiplyScalar(scale)
+          .applyQuaternion(this.frame)
+          .add(anchor);
+        const handRotation = c.bone.getWorldQuaternion(new T.Quaternion());
+        solveTwoBoneIK(a.bone, b.bone, c.bone, goal, pole);
+        const parent =
+          c.bone.parent?.getWorldQuaternion(new T.Quaternion()) ??
+          new T.Quaternion();
+        c.bone.quaternion.copy(parent.invert().multiply(handRotation));
+        c.bone.updateWorldMatrix(false, true);
+      }
+    }
+    applyPoseOffsets(
+      this.joints.map((j) => j.bone),
+      settings.mapping,
+      profile,
+    );
+    this.root.updateMatrixWorld(true);
   }
 }
 /** Analytic two-bone solver with the authored knee as the pole. */

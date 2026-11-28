@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   PRESETS,
@@ -20,6 +20,17 @@ import type {
   SavedClip,
 } from "@/lib/skeletal-animation/engine";
 import { Icon, PoseIcon } from "./Icons";
+import CalibrationPanel from "./CalibrationPanel";
+import {
+  defaultCalibration,
+  readCalibrationDocument,
+  type RigCalibration,
+  type CalibrationDocument,
+} from "@/lib/skeletal-animation/calibration";
+import {
+  loadSavedCalibration,
+  saveCalibration,
+} from "@/lib/skeletal-animation/calibration-storage";
 import "./skeletal-animation.css";
 
 type Notice = { message: string; error?: boolean };
@@ -93,8 +104,17 @@ export default function SkeletalAnimationApp() {
     [showGrid, setShowGrid] = useState(true);
   const [selectedBone, setSelectedBone] = useState(""),
     [rotation, setRotation] = useState<[number, number, number]>([0, 0, 0]);
-  const [mappingOpen, setMappingOpen] = useState(false),
-    [helpOpen, setHelpOpen] = useState(false),
+  const [calibrationOpen, setCalibrationOpen] = useState(false);
+  const calibrationSnapshot = useRef<{
+    settings: MotionSettings;
+    time: number;
+    playing: boolean;
+    loop: boolean;
+    skeleton: boolean;
+    selected: string;
+    clip: GameClip | null;
+  } | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false),
     [exportOpen, setExportOpen] = useState(false);
   const [exportMode, setExportMode] = useState<"current" | "all">("current"),
     [includeOriginal, setIncludeOriginal] = useState(true);
@@ -116,15 +136,37 @@ export default function SkeletalAnimationApp() {
     : settings.duration;
   const preset = PRESETS.find((p) => p.id === settings.preset)!;
   const canAnimate =
-    Boolean(info?.bones.length) && ready && !presetLoading && !batchProgress;
+    Boolean(info?.bones.length) &&
+    ready &&
+    !presetLoading &&
+    !batchProgress &&
+    !calibrationOpen;
   const mapped = Object.keys(settings.mapping).length;
+  const analysis = useMemo(() => {
+    if (!info || !engine.current) return info?.analysis;
+    try {
+      return engine.current.analyze(settings.mapping, settings.calibration);
+    } catch {
+      return info.analysis;
+    }
+  }, [info, settings.mapping, settings.calibration]);
   const notify = useCallback(
     (message: string, error = false) => setNotice({ message, error }),
     [],
   );
   const adopt = useCallback((data: ModelInfo) => {
     setInfo(data);
-    setSettings({ ...DEFAULT, mapping: data.mapping });
+    const restored =
+      loadSavedCalibration(
+        data.analysis.fingerprint,
+        data.bones.map((b) => b.name),
+      ) ?? data.embeddedCalibration;
+    const next: MotionSettings = {
+      ...DEFAULT,
+      mapping: restored?.mapping ?? data.mapping,
+      calibration: restored?.calibration ?? data.calibration,
+    };
+    setSettings(next);
     setSaved([]);
     setActiveClip("");
     setSelectedBone("");
@@ -139,6 +181,10 @@ export default function SkeletalAnimationApp() {
         ? data.name.replace(/\.glb$/i, "")
         : "motion-unit",
     );
+    return {
+      settings: next,
+      restored: Boolean(restored?.calibration.confirmed),
+    };
   }, []);
   useEffect(() => {
     let cancelled = false;
@@ -196,6 +242,7 @@ export default function SkeletalAnimationApp() {
       const target = event.target as HTMLElement;
       if (target.closest('input, textarea, select, button, [role="dialog"]'))
         return;
+      if (calibrationSnapshot.current) return;
       if (event.code === "Space") {
         event.preventDefault();
         if (engine.current) {
@@ -210,13 +257,21 @@ export default function SkeletalAnimationApp() {
   }, []);
   const load = async (file?: File) => {
     if (!file || !engine.current || loading) return;
+    if (calibrationOpen) {
+      notify("请先保存或取消当前校准，再导入其他角色。", true);
+      return;
+    }
     setLoading(true);
     try {
       const data = await engine.current.load(file);
-      adopt(data);
+      const adopted = adopt(data);
+      if (data.bones.length && !adopted.restored)
+        beginCalibration(adopted.settings, true);
       notify(
         data.bones.length
-          ? `已导入 ${data.name}，识别到 ${data.bones.length} 根骨骼。`
+          ? adopted.restored
+            ? `已导入 ${data.name}，并恢复该角色保存的校准。`
+            : `已导入 ${data.name}，请在右侧核对自动识别结果。`
           : "模型已导入，但没有骨骼。请先在 Blender 等工具中完成绑定。",
         !data.bones.length,
       );
@@ -234,6 +289,114 @@ export default function SkeletalAnimationApp() {
   };
   const update = (patch: Partial<MotionSettings>) =>
     setSettings((s) => ({ ...s, ...patch }));
+  const beginCalibration = (basis = settings, fresh = false) => {
+    const e = engine.current;
+    if (!e || calibrationSnapshot.current) return;
+    calibrationSnapshot.current = {
+      settings: basis,
+      time: fresh ? 0 : e.time,
+      playing: fresh ? true : e.playing,
+      loop: fresh ? true : e.loop,
+      skeleton: fresh ? false : showSkeleton,
+      selected: fresh ? "" : selectedBone,
+      clip: e.activeClip as GameClip | null,
+    };
+    e.playing = false;
+    e.setCalibrationPreview(true);
+    e.skeleton(true);
+    e.select("");
+    setPlaying(false);
+    setShowSkeleton(true);
+    setCalibrationOpen(true);
+  };
+  const finishCalibration = (next: MotionSettings) => {
+    const e = engine.current,
+      snapshot = calibrationSnapshot.current;
+    if (!e || !snapshot) return;
+    e.setCalibrationPreview(false);
+    e.useClip(snapshot.clip);
+    e.configure(next);
+    e.time = snapshot.time;
+    e.playing = snapshot.playing;
+    e.loop = snapshot.loop;
+    e.skeleton(snapshot.skeleton);
+    e.select(snapshot.selected);
+    setSettings(next);
+    setTime(snapshot.time);
+    setPlaying(snapshot.playing);
+    setLoop(snapshot.loop);
+    setShowSkeleton(snapshot.skeleton);
+    setCalibrationOpen(false);
+    calibrationSnapshot.current = null;
+  };
+  const calibrationDocument = (
+    profile = settings.calibration ?? defaultCalibration(),
+    mapping = settings.mapping,
+  ): CalibrationDocument => ({
+    version: 1,
+    kind: "motion-lab-calibration",
+    fingerprint: info!.analysis.fingerprint,
+    mapping,
+    calibration: profile,
+  });
+  const confirmCalibration = () => {
+    if (!analysis || analysis.issues.some((i) => i.severity === "error"))
+      return;
+    const profile = {
+      ...(settings.calibration ?? defaultCalibration()),
+      confirmed: true,
+    };
+    let stored = true;
+    try {
+      saveCalibration(calibrationDocument(profile));
+    } catch {
+      stored = false;
+    }
+    finishCalibration({ ...settings, calibration: profile });
+    notify(
+      stored
+        ? "角色校准已保存，将用于后续制作的动作。"
+        : "校准已应用；本地存储不可用，可导出配置备份。",
+    );
+  };
+  const exportCalibration = () => {
+    if (!info) return;
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(calibrationDocument(), null, 2)], {
+        type: "application/json",
+      }),
+    );
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${(settings.calibration?.name || "character").replace(/[\/:*?"<>|]/g, "_")}.calibration.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  };
+  const importCalibration = async (file: File) => {
+    try {
+      if (file.size > 1024 * 1024)
+        throw Error("校准配置超过 1 MB，请检查文件。");
+      const document = readCalibrationDocument(
+        JSON.parse(await file.text()),
+        info!.bones.map((b) => b.name),
+      );
+      setSettings((s) => ({
+        ...s,
+        mapping: document.mapping,
+        calibration: { ...document.calibration, confirmed: false },
+      }));
+      notify(
+        document.fingerprint === info!.analysis.fingerprint
+          ? "已载入校准配置，请检查后保存。"
+          : "已载入同名骨骼的配置，骨架尺寸不同，请重新检查比例与对应关系。",
+      );
+    } catch (error) {
+      notify(
+        error instanceof Error ? error.message : "校准配置无法读取。",
+        true,
+      );
+    }
+  };
   const choosePreset = async (id: PresetId) => {
     const p = PRESETS.find((p) => p.id === id)!;
     const e = engine.current;
@@ -412,6 +575,7 @@ export default function SkeletalAnimationApp() {
                 model: `${exportName}.glb`,
                 coordinateSystem: "glTF",
                 boneMap: settings.mapping,
+                calibration: info ? calibrationDocument() : undefined,
                 clips: all,
               },
               null,
@@ -467,7 +631,7 @@ export default function SkeletalAnimationApp() {
       ].find((c) => c.uuid === activeClip)?.name ?? "原始动作")
     : preset.name;
   return (
-    <div className="sa-app">
+    <div className={`sa-app ${calibrationOpen ? "is-calibrating" : ""}`}>
       <header className="sa-header">
         <Link className="sa-brand" href="/" aria-label="返回一洼绿地">
           <span className="sa-brand-mark">
@@ -499,7 +663,8 @@ export default function SkeletalAnimationApp() {
               !ready ||
               loading ||
               Boolean(presetLoading) ||
-              Boolean(batchProgress)
+              Boolean(batchProgress) ||
+              calibrationOpen
             }
             onClick={() => input.current?.click()}
           >
@@ -814,7 +979,11 @@ export default function SkeletalAnimationApp() {
               </div>
             )}
           </div>
-          <section className="sa-timeline" aria-label="动画时间轴">
+          <section
+            inert={calibrationOpen}
+            className="sa-timeline"
+            aria-label="动画时间轴"
+          >
             <div className="sa-transport">
               <div className="sa-transport-left">
                 <button
@@ -957,351 +1126,416 @@ export default function SkeletalAnimationApp() {
             </div>
           </section>
         </section>
-        <aside className="sa-inspector">
-          <div className="sa-inspector-title">
-            <Icon name="layers" size={17} />
-            <h2>动作调整</h2>
-            <button
-              className="sa-icon-button"
-              title="重置当前动作参数与关键帧"
-              aria-label="重置动作调整"
-              onClick={() => {
-                update({
-                  strength: 1,
-                  speed: 1,
-                  duration: preset.duration,
-                  mirror: false,
-                  keys: [],
-                });
-                setRotation([0, 0, 0]);
-              }}
-            >
-              <Icon name="reset" size={16} />
-            </button>
-          </div>
-          <div className="sa-inspector-scroll">
-            <section className="sa-adjust-section">
-              <div className="sa-section-caption">
-                当前动作
-                <span className="sa-tag">
-                  {activeClip ? "已载入" : MODE_NAMES[preset.mode]}
-                </span>
-              </div>
-              <h3>{activeName}</h3>
-              <p>
-                {activeClip
-                  ? "预览已有动作，可叠加骨骼调整关键帧。"
-                  : preset.description}
-              </p>
-              <div className="sa-parameters">
-                <Range
-                  label="播放速度"
-                  value={settings.speed}
-                  min={0.25}
-                  max={2}
-                  step={0.05}
-                  suffix="×"
-                  onChange={(v) => update({ speed: v })}
-                />
-                <Range
-                  label="动作幅度"
-                  value={settings.strength}
-                  min={0}
-                  max={1.8}
-                  step={0.05}
-                  suffix="×"
-                  onChange={(v) => update({ strength: v })}
-                />
-                {!activeClip && (
-                  <Range
-                    label="动作时长"
-                    value={settings.duration}
-                    min={0.5}
-                    max={Math.max(12, preset.duration * 2)}
-                    step={0.1}
-                    suffix=" s"
-                    onChange={(v) => {
-                      update({
-                        duration: v,
-                        keys: settings.keys.filter((k) => k.time <= v),
-                      });
-                    }}
-                  />
-                )}
-              </div>
+        {calibrationOpen && info && analysis ? (
+          <CalibrationPanel
+            key={info.analysis.fingerprint}
+            analysis={analysis}
+            profile={settings.calibration ?? defaultCalibration()}
+            mapping={settings.mapping}
+            bones={info.bones}
+            onMapping={(mapping) =>
+              setSettings((s) => ({
+                ...s,
+                mapping,
+                calibration: {
+                  ...(s.calibration ?? defaultCalibration()),
+                  confirmed: false,
+                },
+              }))
+            }
+            onProfile={(calibration) => update({ calibration })}
+            onSelect={(_role, name) =>
+              engine.current?.select(
+                info.bones.find((b) => b.name === name)?.id ?? "",
+              )
+            }
+            onAuto={() =>
+              setSettings((s) => ({
+                ...s,
+                mapping: analysis.suggestedMapping,
+                calibration: {
+                  ...(s.calibration ?? defaultCalibration()),
+                  confirmed: false,
+                },
+              }))
+            }
+            onSave={confirmCalibration}
+            onCancel={() => {
+              const snapshot = calibrationSnapshot.current;
+              if (snapshot) finishCalibration(snapshot.settings);
+            }}
+            onDownload={exportCalibration}
+            onImport={(file) => void importCalibration(file)}
+            onPreview={(bind) => {
+              const e = engine.current;
+              if (!e) return;
+              e.setCalibrationPreview(bind);
+              e.playing = !bind;
+              if (!bind && e.time >= e.duration) e.time = 0;
+              setPlaying(!bind);
+            }}
+            onReset={() =>
+              setSettings((s) => ({
+                ...s,
+                mapping: info.analysis.suggestedMapping,
+                calibration: info.calibration,
+              }))
+            }
+          />
+        ) : (
+          <aside className="sa-inspector">
+            <div className="sa-inspector-title">
+              <Icon name="layers" size={17} />
+              <h2>动作调整</h2>
               <button
-                className={`sa-toggle-row ${settings.mirror ? "active" : ""}`}
-                disabled={Boolean(activeClip)}
-                onClick={() => update({ mirror: !settings.mirror })}
-                aria-pressed={settings.mirror}
+                className="sa-icon-button"
+                title="重置当前动作参数与关键帧"
+                aria-label="重置动作调整"
+                onClick={() => {
+                  update({
+                    strength: 1,
+                    speed: 1,
+                    duration: preset.duration,
+                    mirror: false,
+                    keys: [],
+                  });
+                  setRotation([0, 0, 0]);
+                }}
               >
-                <span>
-                  <Icon name="mirror" size={16} />
-                  镜像动作
-                </span>
-                <i />
+                <Icon name="reset" size={16} />
               </button>
-              {activeClip && (
-                <small className="sa-muted">
-                  幅度与镜像适用于生成预设；原始动作保持原轨道。
-                </small>
-              )}
-            </section>
-            <section className="sa-adjust-section sa-game-settings">
-              <div className="sa-section-caption">
-                游戏适配<span className="sa-tag">{settings.fps} FPS</span>
-              </div>
-              {!activeClip && (
-                <div className="sa-motion-credit">
-                  {preset.source} · CC0 <small>{preset.clip}</small>
-                </div>
-              )}
-              <button
-                className={`sa-toggle-row ${settings.rootMotion ? "active" : ""}`}
-                disabled={Boolean(activeClip)}
-                aria-pressed={settings.rootMotion}
-                onClick={() => update({ rootMotion: !settings.rootMotion })}
+            </div>
+            <div className="sa-inspector-scroll">
+              <section
+                className={`sa-character-card ${settings.calibration?.confirmed ? "is-confirmed" : ""}`}
               >
-                <span>保留根位移</span>
-                <i />
-              </button>
-              <p className="sa-small-copy">
-                {settings.rootMotion
-                  ? "保留原始轨迹，交由游戏根运动驱动。"
-                  : "移除水平行进，保留跳跃、下蹲的高度变化。"}
-              </p>
-              <button
-                className={`sa-toggle-row ${settings.footIK ? "active" : ""}`}
-                disabled={Boolean(activeClip)}
-                aria-pressed={settings.footIK}
-                onClick={() => update({ footIK: !settings.footIK })}
-              >
-                <span>双腿 IK 适配</span>
-                <i />
-              </button>
-              <p className="sa-small-copy">
-                按目标腿长调整落脚点，保留原动作膝盖方向。
-              </p>
-              <label className="sa-fps-label">
-                导出采样率
-                <select
-                  aria-label="导出采样率"
-                  value={settings.fps}
-                  onChange={(e) =>
-                    update({ fps: Number(e.target.value) as 30 | 60 })
-                  }
-                >
-                  <option value={30}>30 FPS · 常规游戏</option>
-                  <option value={60}>60 FPS · 高速战斗</option>
-                </select>
-              </label>
-              {!activeClip && preset.events[0] && (
-                <Range
-                  label={`${EVENT_NAMES[preset.events[0].name] ?? "事件"}时刻`}
-                  min={0}
-                  max={1}
-                  value={settings.eventPhase ?? preset.events[0].at}
-                  step={0.01}
-                  suffix=" × 动作时长"
-                  onChange={(eventPhase) => update({ eventPhase })}
-                />
-              )}
-              {!activeClip && preset.events[0] && (
-                <small className="sa-muted">
-                  事件位置是建议值，可按武器长度和判定调整。会随 GLB
-                  和游戏配置一起导出。
-                </small>
-              )}
-            </section>
-            <section className="sa-adjust-section">
-              <button
-                className="sa-section-button"
-                onClick={() => setMappingOpen(true)}
-              >
-                <span>
-                  <Icon name="bone" size={16} />
-                  骨骼适配
-                </span>
-                <Icon name="chevron" size={15} />
-              </button>
-              <div className="sa-mapping-status">
-                <span>
-                  {mapped === ROLES.length ? (
-                    <Icon name="check" size={13} />
-                  ) : (
-                    <Icon name="info" size={13} />
-                  )}
-                  已映射 {mapped} / {ROLES.length}
-                </span>
-                <button onClick={() => setMappingOpen(true)}>检查映射</button>
-              </div>
-              <div className="sa-mapping-bar">
-                <i style={{ width: `${(mapped / ROLES.length) * 100}%` }} />
-              </div>
-              <p className="sa-small-copy">
-                {mapped === ROLES.length
-                  ? "已识别完整人形骨架，可应用全部预设。"
-                  : "未映射的部位保持原姿态。可手动指定骨骼。"}
-              </p>
-              {!activeClip &&
-                preset.required.some(
-                  (r) => !settings.mapping[r as keyof Mapping],
-                ) && (
-                  <p className="sa-warning-copy">
-                    当前预设缺少：
-                    {preset.required
-                      .filter((r) => !settings.mapping[r as keyof Mapping])
-                      .map((r) => ROLES.find(([id]) => id === r)?.[1])
-                      .join("、")}
-                  </p>
-                )}
-            </section>
-            <section className="sa-adjust-section sa-bone-section">
-              <div className="sa-section-caption">
-                精细调整<span className="sa-tag">关键帧</span>
-              </div>
-              <p className="sa-small-copy">
-                暂停在目标时刻，选中骨骼并调整旋转。
-              </p>
-              <div className="sa-bone-search">
-                <Icon name="search" size={14} />
-                <input
-                  aria-label="搜索骨骼"
-                  placeholder="搜索骨骼…"
-                  value={boneQuery}
-                  onChange={(e) => setBoneQuery(e.target.value)}
-                />
-              </div>
-              <div className="sa-bone-tree">
-                {info?.bones
-                  .filter((b) =>
-                    b.name.toLowerCase().includes(boneQuery.toLowerCase()),
-                  )
-                  .map((b) => (
-                    <button
-                      key={b.id}
-                      onClick={() => selectBone(b.id)}
-                      className={selectedBone === b.id ? "active" : ""}
-                      style={{
-                        paddingLeft: `${12 + Math.min(b.depth, 5) * 11}px`,
-                      }}
-                    >
-                      <Icon name="bone" size={12} />
-                      <span>{b.name}</span>
-                      {settings.keys.some((k) => k.bone === b.name) && <i />}
-                    </button>
-                  ))}
-                {info && !info.bones.length && <p>模型中没有骨骼</p>}
-              </div>
-              {selectedBone && (
-                <div className="sa-bone-rotation">
-                  <div className="sa-section-caption">
-                    局部旋转偏移<span>{time.toFixed(2)} s</span>
-                  </div>
-                  {["X", "Y", "Z"].map((axis, i) => (
-                    <Range
-                      key={axis}
-                      label={`${axis} 轴`}
-                      value={rotation[i]}
-                      min={-120}
-                      max={120}
-                      step={1}
-                      suffix="°"
-                      onChange={(v) => changeRotation(i, v)}
-                    />
-                  ))}
-                  <small className="sa-muted">
-                    调整自动保存为此时刻的关键帧。
+                <div className="sa-character-card-title">
+                  <span>
+                    <Icon name="bone" size={18} />
+                    角色校准
+                  </span>
+                  <small>
+                    {settings.calibration?.confirmed ? "已校准" : "待核对"}
                   </small>
                 </div>
-              )}
-              {settings.keys.length > 0 && (
-                <div className="sa-key-list">
-                  {settings.keys.map((k) => (
-                    <div key={k.id}>
-                      <button
-                        onClick={() => {
-                          const b = info?.bones.find((b) => b.name === k.bone);
-                          if (b) selectBone(b.id);
-                          seek(k.time);
-                          setRotation(k.rotation);
-                        }}
-                      >
-                        <span>{k.bone}</span>
-                        <small>{k.time.toFixed(2)}s</small>
-                      </button>
-                      <button
-                        className="sa-icon-button"
-                        aria-label={`删除 ${k.bone} 关键帧`}
-                        onClick={() => {
-                          update({
-                            keys: settings.keys.filter(
-                              (item) => item.id !== k.id,
-                            ),
-                          });
-                          setRotation([0, 0, 0]);
-                        }}
-                      >
-                        <Icon name="close" size={13} />
-                      </button>
-                    </div>
-                  ))}
+                <strong>{settings.calibration?.name ?? "新角色"}</strong>
+                <p>
+                  {settings.calibration?.confirmed
+                    ? "已使用保存的骨骼与比例配置。"
+                    : "已完成自动识别，核对骨骼与比例可改善动作适配。"}
+                </p>
+                <div className="sa-character-card-stats">
+                  <span>
+                    {mapped}/{ROLES.length} 骨骼对应
+                  </span>
+                  <span>
+                    {analysis?.issues.filter((i) => i.severity === "error")
+                      .length
+                      ? `${analysis.issues.filter((i) => i.severity === "error").length} 项需修正`
+                      : "自动测量比例"}
+                  </span>
                 </div>
-              )}
-            </section>
-            {Boolean(info?.originalClips.length) && (
-              <section className="sa-adjust-section">
-                <div className="sa-section-caption">模型原始动画</div>
-                <select
-                  aria-label="模型原始动画"
-                  value={
-                    info!.originalClips.some((c) => c.id === activeClip)
-                      ? activeClip
-                      : ""
-                  }
-                  onChange={(e) => e.target.value && chooseClip(e.target.value)}
-                >
-                  <option value="">选择原始动画</option>
-                  {info!.originalClips.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} · {c.duration.toFixed(2)}s
-                    </option>
-                  ))}
-                </select>
-              </section>
-            )}
-            <div className="sa-import-card">
-              <Icon name="upload" size={22} />
-              <strong>换上你的角色</strong>
-              <p>
-                拖入带骨骼的 GLB
-                <br />
-                让灵感直接变成动作
-              </p>
-              <button
-                disabled={
-                  !ready ||
-                  loading ||
-                  Boolean(presetLoading) ||
-                  Boolean(batchProgress)
-                }
-                onClick={() => input.current?.click()}
-              >
-                选择 GLB 文件
-              </button>
-              {info && !info.name.includes("示例角色") && (
                 <button
-                  className="sa-demo-reset"
-                  onClick={() => {
-                    if (engine.current) adopt(engine.current.demo());
-                  }}
+                  className="sa-button"
+                  disabled={
+                    !info?.bones.length ||
+                    Boolean(presetLoading) ||
+                    Boolean(batchProgress)
+                  }
+                  onClick={() => beginCalibration()}
                 >
-                  恢复示例角色
+                  <Icon name="focus" size={16} />
+                  {settings.calibration?.confirmed
+                    ? "编辑角色校准"
+                    : "检查并校准角色"}
                 </button>
+              </section>
+
+              <section className="sa-adjust-section">
+                <div className="sa-section-caption">
+                  当前动作
+                  <span className="sa-tag">
+                    {activeClip ? "已载入" : MODE_NAMES[preset.mode]}
+                  </span>
+                </div>
+                <h3>{activeName}</h3>
+                <p>
+                  {activeClip
+                    ? "预览已有动作，可叠加骨骼调整关键帧。"
+                    : preset.description}
+                </p>
+                <div className="sa-parameters">
+                  <Range
+                    label="播放速度"
+                    value={settings.speed}
+                    min={0.25}
+                    max={2}
+                    step={0.05}
+                    suffix="×"
+                    onChange={(v) => update({ speed: v })}
+                  />
+                  <Range
+                    label="动作幅度"
+                    value={settings.strength}
+                    min={0}
+                    max={1.8}
+                    step={0.05}
+                    suffix="×"
+                    onChange={(v) => update({ strength: v })}
+                  />
+                  {!activeClip && (
+                    <Range
+                      label="动作时长"
+                      value={settings.duration}
+                      min={0.5}
+                      max={Math.max(12, preset.duration * 2)}
+                      step={0.1}
+                      suffix=" s"
+                      onChange={(v) => {
+                        update({
+                          duration: v,
+                          keys: settings.keys.filter((k) => k.time <= v),
+                        });
+                      }}
+                    />
+                  )}
+                </div>
+                <button
+                  className={`sa-toggle-row ${settings.mirror ? "active" : ""}`}
+                  disabled={Boolean(activeClip)}
+                  onClick={() => update({ mirror: !settings.mirror })}
+                  aria-pressed={settings.mirror}
+                >
+                  <span>
+                    <Icon name="mirror" size={16} />
+                    镜像动作
+                  </span>
+                  <i />
+                </button>
+                {activeClip && (
+                  <small className="sa-muted">
+                    幅度与镜像适用于生成预设；原始动作保持原轨道。
+                  </small>
+                )}
+              </section>
+              <section className="sa-adjust-section sa-game-settings">
+                <div className="sa-section-caption">
+                  游戏适配<span className="sa-tag">{settings.fps} FPS</span>
+                </div>
+                {!activeClip && (
+                  <div className="sa-motion-credit">
+                    {preset.source} · CC0 <small>{preset.clip}</small>
+                  </div>
+                )}
+                <button
+                  className={`sa-toggle-row ${settings.rootMotion ? "active" : ""}`}
+                  disabled={Boolean(activeClip)}
+                  aria-pressed={settings.rootMotion}
+                  onClick={() => update({ rootMotion: !settings.rootMotion })}
+                >
+                  <span>保留根位移</span>
+                  <i />
+                </button>
+                <p className="sa-small-copy">
+                  {settings.rootMotion
+                    ? "保留原始轨迹，交由游戏根运动驱动。"
+                    : "移除水平行进，保留跳跃、下蹲的高度变化。"}
+                </p>
+                <button
+                  className={`sa-toggle-row ${settings.footIK ? "active" : ""}`}
+                  disabled={Boolean(activeClip)}
+                  aria-pressed={settings.footIK}
+                  onClick={() => update({ footIK: !settings.footIK })}
+                >
+                  <span>双腿 IK 适配</span>
+                  <i />
+                </button>
+                <p className="sa-small-copy">
+                  按目标腿长调整落脚点，保留原动作膝盖方向。
+                </p>
+                <label className="sa-fps-label">
+                  导出采样率
+                  <select
+                    aria-label="导出采样率"
+                    value={settings.fps}
+                    onChange={(e) =>
+                      update({ fps: Number(e.target.value) as 30 | 60 })
+                    }
+                  >
+                    <option value={30}>30 FPS · 常规游戏</option>
+                    <option value={60}>60 FPS · 高速战斗</option>
+                  </select>
+                </label>
+                {!activeClip && preset.events[0] && (
+                  <Range
+                    label={`${EVENT_NAMES[preset.events[0].name] ?? "事件"}时刻`}
+                    min={0}
+                    max={1}
+                    value={settings.eventPhase ?? preset.events[0].at}
+                    step={0.01}
+                    suffix=" × 动作时长"
+                    onChange={(eventPhase) => update({ eventPhase })}
+                  />
+                )}
+                {!activeClip && preset.events[0] && (
+                  <small className="sa-muted">
+                    事件位置是建议值，可按武器长度和判定调整。会随 GLB
+                    和游戏配置一起导出。
+                  </small>
+                )}
+              </section>
+              <section className="sa-adjust-section sa-bone-section">
+                <div className="sa-section-caption">
+                  精细调整<span className="sa-tag">关键帧</span>
+                </div>
+                <p className="sa-small-copy">
+                  暂停在目标时刻，选中骨骼并调整旋转。
+                </p>
+                <div className="sa-bone-search">
+                  <Icon name="search" size={14} />
+                  <input
+                    aria-label="搜索骨骼"
+                    placeholder="搜索骨骼…"
+                    value={boneQuery}
+                    onChange={(e) => setBoneQuery(e.target.value)}
+                  />
+                </div>
+                <div className="sa-bone-tree">
+                  {info?.bones
+                    .filter((b) =>
+                      b.name.toLowerCase().includes(boneQuery.toLowerCase()),
+                    )
+                    .map((b) => (
+                      <button
+                        key={b.id}
+                        onClick={() => selectBone(b.id)}
+                        className={selectedBone === b.id ? "active" : ""}
+                        style={{
+                          paddingLeft: `${12 + Math.min(b.depth, 5) * 11}px`,
+                        }}
+                      >
+                        <Icon name="bone" size={12} />
+                        <span>{b.name}</span>
+                        {settings.keys.some((k) => k.bone === b.name) && <i />}
+                      </button>
+                    ))}
+                  {info && !info.bones.length && <p>模型中没有骨骼</p>}
+                </div>
+                {selectedBone && (
+                  <div className="sa-bone-rotation">
+                    <div className="sa-section-caption">
+                      局部旋转偏移<span>{time.toFixed(2)} s</span>
+                    </div>
+                    {["X", "Y", "Z"].map((axis, i) => (
+                      <Range
+                        key={axis}
+                        label={`${axis} 轴`}
+                        value={rotation[i]}
+                        min={-120}
+                        max={120}
+                        step={1}
+                        suffix="°"
+                        onChange={(v) => changeRotation(i, v)}
+                      />
+                    ))}
+                    <small className="sa-muted">
+                      调整自动保存为此时刻的关键帧。
+                    </small>
+                  </div>
+                )}
+                {settings.keys.length > 0 && (
+                  <div className="sa-key-list">
+                    {settings.keys.map((k) => (
+                      <div key={k.id}>
+                        <button
+                          onClick={() => {
+                            const b = info?.bones.find(
+                              (b) => b.name === k.bone,
+                            );
+                            if (b) selectBone(b.id);
+                            seek(k.time);
+                            setRotation(k.rotation);
+                          }}
+                        >
+                          <span>{k.bone}</span>
+                          <small>{k.time.toFixed(2)}s</small>
+                        </button>
+                        <button
+                          className="sa-icon-button"
+                          aria-label={`删除 ${k.bone} 关键帧`}
+                          onClick={() => {
+                            update({
+                              keys: settings.keys.filter(
+                                (item) => item.id !== k.id,
+                              ),
+                            });
+                            setRotation([0, 0, 0]);
+                          }}
+                        >
+                          <Icon name="close" size={13} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+              {Boolean(info?.originalClips.length) && (
+                <section className="sa-adjust-section">
+                  <div className="sa-section-caption">模型原始动画</div>
+                  <select
+                    aria-label="模型原始动画"
+                    value={
+                      info!.originalClips.some((c) => c.id === activeClip)
+                        ? activeClip
+                        : ""
+                    }
+                    onChange={(e) =>
+                      e.target.value && chooseClip(e.target.value)
+                    }
+                  >
+                    <option value="">选择原始动画</option>
+                    {info!.originalClips.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} · {c.duration.toFixed(2)}s
+                      </option>
+                    ))}
+                  </select>
+                </section>
               )}
+              <div className="sa-import-card">
+                <Icon name="upload" size={22} />
+                <strong>换上你的角色</strong>
+                <p>
+                  拖入带骨骼的 GLB
+                  <br />
+                  让灵感直接变成动作
+                </p>
+                <button
+                  disabled={
+                    !ready ||
+                    loading ||
+                    Boolean(presetLoading) ||
+                    Boolean(batchProgress) ||
+                    calibrationOpen
+                  }
+                  onClick={() => input.current?.click()}
+                >
+                  选择 GLB 文件
+                </button>
+                {info && !info.name.includes("示例角色") && (
+                  <button
+                    className="sa-demo-reset"
+                    onClick={() => {
+                      if (engine.current) adopt(engine.current.demo());
+                    }}
+                  >
+                    恢复示例角色
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
-        </aside>
+          </aside>
+        )}
       </div>
       <footer className="sa-statusbar">
         <span>
@@ -1402,62 +1636,6 @@ export default function SkeletalAnimationApp() {
               onClick={() => void batchSave()}
             >
               制作 {batchIds.length} 个动作
-            </button>
-          </div>
-        </Modal>
-      )}
-      {mappingOpen && (
-        <Modal
-          title="骨骼映射"
-          subtitle="自动识别常见命名，也可以为每个部位手动指定骨骼。"
-          onClose={() => setMappingOpen(false)}
-        >
-          <div className="sa-mapping-list">
-            {ROLES.map(([role, label]) => (
-              <label key={role}>
-                <span>
-                  {label}
-                  <small>{role}</small>
-                </span>
-                <select
-                  value={settings.mapping[role] ?? ""}
-                  onChange={(e) => {
-                    const mapping = { ...settings.mapping };
-                    if (e.target.value) {
-                      for (const [key, val] of Object.entries(mapping))
-                        if (val === e.target.value)
-                          delete mapping[key as keyof Mapping];
-                      mapping[role] = e.target.value;
-                    } else delete mapping[role];
-                    update({ mapping });
-                  }}
-                >
-                  <option value="">未映射</option>
-                  {info?.bones.map((b) => (
-                    <option key={b.id} value={b.name}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ))}
-          </div>
-          <p className="sa-modal-note">
-            预设适用于 Y 轴向上的人形角色，通过左右腿骨骼推断角色朝向。
-            非人形、特殊骨骼轴向或复杂绑定需要手动调整；此工具不会为无骨骼模型自动绑定。
-          </p>
-          <div className="sa-modal-actions">
-            <button
-              className="sa-button"
-              onClick={() => update({ mapping: info?.mapping ?? {} })}
-            >
-              恢复自动映射
-            </button>
-            <button
-              className="sa-button sa-primary"
-              onClick={() => setMappingOpen(false)}
-            >
-              完成映射
             </button>
           </div>
         </Modal>

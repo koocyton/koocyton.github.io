@@ -27,6 +27,7 @@ export type GamePreset = {
 };
 export const PRESETS = library.presets as GamePreset[];
 export type PresetId = string;
+import type { RigCalibration } from "./calibration";
 export type MotionSettings = {
   preset: PresetId;
   duration: number;
@@ -39,6 +40,7 @@ export type MotionSettings = {
   footIK: boolean;
   fps: 30 | 60;
   eventPhase?: number;
+  calibration?: RigCalibration;
 };
 export const CATEGORY_NAMES = ["全部", "移动", "战斗", "交互", "采集"];
 export const MODE_NAMES = { loop: "循环", once: "单次", hold: "保持末帧" };
