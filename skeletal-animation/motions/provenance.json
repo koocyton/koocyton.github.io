@@ -1,0 +1,48 @@
+{
+  "sources": {
+    "UAL1_Standard_RM.glb": {
+      "sha256": "be684571ed655a1b892c2c07e6e2aeca053b606c442d34004adaf1d944090d01"
+    },
+    "Rig_Medium_MovementBasic.glb": {
+      "sha256": "11422afd50abf7e8c92ea107e2e0bc94abd38023d6d15f55ad580347efbfa29e"
+    },
+    "Rig_Medium_CombatRanged.glb": {
+      "sha256": "7fef1fc0e7b0feafd34b8e12d23f514c8c1f9d068047a691b854b56f1774dff5"
+    },
+    "Rig_Medium_CombatMelee.glb": {
+      "sha256": "c55e6ec1c79e83ae21d46fe1cd921c1b64be8b9a524a24517e51c6ba99231459"
+    },
+    "Rig_Medium_Simulation.glb": {
+      "sha256": "ab6ffeed40c8281dd0ce0506534eadf7385151f1c266643a10fa2a0f0a7ba3b1"
+    },
+    "UAL2_Standard_RM.glb": {
+      "sha256": "814eee878f82934992d3ea746c539df25e981487109c591f5efbb8dd03286f99"
+    },
+    "Rig_Medium_Tools.glb": {
+      "sha256": "e3b62dc122c5073373376a846e354137add2088ddcce8731c389fc5c20734aad"
+    },
+    "Rig_Medium_MovementAdvanced.glb": {
+      "sha256": "8b2317cf81e3f24149e4b791c27e1932bebd46cd378ed962e7d27d642fad8c56"
+    },
+    "Rig_Medium_General.glb": {
+      "sha256": "5f725c0f745f36078c7238968cd5c04843cbc6260689eb6e7f5e2bbd7ffdd7ad"
+    }
+  },
+  "licenses": [
+    {
+      "author": "Quaternius",
+      "url": "https://quaternius.itch.io/universal-animation-library",
+      "license": "CC0-1.0"
+    },
+    {
+      "author": "Quaternius",
+      "url": "https://quaternius.itch.io/universal-animation-library-2",
+      "license": "CC0-1.0"
+    },
+    {
+      "author": "Kay Lousberg",
+      "url": "https://kaylousberg.itch.io/kaykit-character-animations",
+      "license": "CC0-1.0"
+    }
+  ]
+}

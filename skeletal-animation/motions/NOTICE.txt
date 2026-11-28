@@ -1,0 +1,17 @@
+MOTION / LAB game animation library
+
+Animations by Quaternius / Gonzalo Furnier and Kay Lousberg (KayKit).
+Free CC0 releases only; no paid Pro or Source assets are included.
+
+Sources:
+https://quaternius.itch.io/universal-animation-library (Standard, v3)
+https://quaternius.itch.io/universal-animation-library-2 (Standard, v2)
+https://kaylousberg.itch.io/kaykit-character-animations (Free, v1.1)
+License: https://creativecommons.org/publicdomain/zero/1.0/
+
+Processing: sampled original keyframes at 30 FPS in a canonical character frame;
+normalized translations by leg length; quantized world-space quaternions to int16.
+58 curated game presets reference 57 original clips. Speed variants retain their
+original source names; Crouch_Enter blends the authored idle and crouch poses.
+Only animation data is included, without third-party character meshes/textures.
+Rebuild with scripts/build-motion-library.mjs; source checksums in provenance.json.
