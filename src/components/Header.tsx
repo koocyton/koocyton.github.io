@@ -12,7 +12,7 @@ const navLinks = [
 
 export default function Header() {
   const pathname = usePathname();
-  if (pathname?.startsWith("/skeletal-animation")) return null;
+  if ((pathname?.startsWith("/skeletal-animation") || pathname?.startsWith("/ai-skeletal-animation"))) return null;
   const wide =
     pathname?.startsWith("/medical-guides") ||
     pathname?.startsWith("/inquiry-chat");

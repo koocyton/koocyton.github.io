@@ -11,7 +11,9 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test:skeletal-animation": "node scripts/test-skeletal-animation.mjs"
+    "test:skeletal-animation": "node scripts/test-skeletal-animation.mjs",
+    "proxy:ai-motion": "node scripts/ai-motion-proxy.mjs",
+    "test:ai-skeletal-animation": "node scripts/test-ai-skeletal-animation.mjs"
   },
   "dependencies": {
     "@chenglou/pretext": "^0.0.8",

@@ -1,0 +1,280 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import ts from "typescript";
+import * as T from "three";
+import { createMotionProxy } from "./ai-motion-proxy.mjs";
+const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "ai-motion-tests-"));
+const modules = ["skeletal-animation/rig", "skeletal-animation/calibration", "skeletal-animation/presets", "skeletal-animation/motion-data", "skeletal-animation/retarget", "skeletal-animation/demo", "skeletal-animation/engine", "ai-skeletal-animation/motion", "ai-skeletal-animation/api"];
+const originalFetch = globalThis.fetch;
+let proxy;
+try {
+  for (const name of modules) {
+    let code = ts.transpileModule(fs.readFileSync(`src/lib/${name}.ts`, "utf8"), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText;
+    code = code.replace(/from (["'])([^"']+)\1/g, (_match, quote, specifier) => {
+      const resolved = specifier.endsWith(".json") ? pathToFileURL(path.resolve("public/skeletal-animation/motions/library.json")).href : specifier.startsWith(".") ? pathToFileURL(path.resolve(temporary, path.dirname(name), specifier + ".mjs")).href : import.meta.resolve(specifier);
+      return `from ${quote}${resolved}${quote}${specifier.endsWith(".json") ? ' with {type:"json"}' : ""}`;
+    });
+    fs.mkdirSync(path.dirname(path.join(temporary, name)), { recursive: true });
+    fs.writeFileSync(path.join(temporary, name + ".mjs"), code);
+  }
+  const load = (name) => import(pathToFileURL(path.join(temporary, name + ".mjs")));
+  const { validateAnimation, animationClip, referenceData, rigContext } = await load("ai-skeletal-animation/motion");
+  const { completionsUrl, modelsUrl, isDeepSeek, listModels, planMotion, generateMotion } = await load("ai-skeletal-animation/api");
+  const { MotionEngine } = await load("skeletal-animation/engine");
+  const { createDemo } = await load("skeletal-animation/demo");
+  const { autoMap, PRESETS } = await load("skeletal-animation/presets");
+  const { MotionData, LIBRARY } = await load("skeletal-animation/motion-data");
+  const { defaultCalibration } = await load("skeletal-animation/calibration");
+  assert.equal(completionsUrl("https://api.openai.com/v1/"), "https://api.openai.com/v1/chat/completions");
+  assert.equal(completionsUrl("/api/ai/v1"), "http://localhost/api/ai/v1/chat/completions");
+  assert.equal(completionsUrl("https://example.com"), "https://example.com/v1/chat/completions");
+  assert.throws(() => completionsUrl("javascript:alert(1)"));
+  assert.throws(() => completionsUrl("https://example.com/?key=secret"));
+  assert.equal(modelsUrl("https://api.openai.com/v1/"), "https://api.openai.com/v1/models");
+  assert.equal(modelsUrl("/api/ai/v1/chat/completions"), "http://localhost/api/ai/v1/models");
+  assert.equal(modelsUrl("https://example.com"), "https://example.com/v1/models");
+  assert.equal(completionsUrl("https://api.deepseek.com"), "https://api.deepseek.com/v1/chat/completions");
+  assert.equal(completionsUrl("https://api.deepseek.com/v1/"), "https://api.deepseek.com/v1/chat/completions");
+  assert.equal(isDeepSeek("https://api.deepseek.com"), true);
+  assert.equal(isDeepSeek("https://api.deepseek.com.example.com"), false);
+  assert.equal(isDeepSeek("https://api.openai.com/v1"), false);
+  const modelSettings = { baseUrl: "https://example.com/v1", apiKey: "test-key" };
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, "https://example.com/v1/models");
+    assert.equal(init.method, "GET"); assert.equal(init.headers.Authorization, "Bearer test-key");
+    assert.equal(init.cache, "no-store"); assert.equal(init.headers["Content-Type"], undefined);
+    return Response.json({ data: [{ id: "z-model" }, { id: "a-model" }, { id: "a-model" }, {}, null, { id: " " }] });
+  };
+  assert.deepEqual(await listModels(modelSettings, new AbortController().signal), ["a-model", "z-model"]);
+  globalThis.fetch = async () => Response.json({ data: [] });
+  assert.deepEqual(await listModels(modelSettings, new AbortController().signal), []);
+  globalThis.fetch = async () => Response.json({ choices: [] });
+  await assert.rejects(listModels(modelSettings, new AbortController().signal), /有效的模型列表/);
+  globalThis.fetch = async () => Response.json({ error: { message: "Invalid key test-key" } }, { status: 401 });
+  await assert.rejects(listModels(modelSettings, new AbortController().signal), (error) => error.message.includes("401") && !error.message.includes("test-key"));
+  globalThis.fetch = async () => { throw new TypeError("network"); };
+  await assert.rejects(listModels(modelSettings, new AbortController().signal), /跨域/);
+  const modelAbort = new AbortController();
+  globalThis.fetch = async (_url, init) => new Promise((_resolve, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true }));
+  const pendingModels = listModels(modelSettings, modelAbort.signal); modelAbort.abort();
+  await assert.rejects(pendingModels, { name: "AbortError" });
+  globalThis.fetch = originalFetch;
+  // Use the real animation/export engine without allocating a WebGL renderer.
+  const e = Object.create(MotionEngine.prototype);
+  e.model = createDemo(); e.wrapper = new T.Group(); e.wrapper.add(e.model); e.modelHeight = 2;
+  e.bones = []; e.rest = new Map(); e.objectRest = new Map(); e.clipBase = new Map(); e.motionCache = new Map(); e.characterFrame = new T.Quaternion(); e.poseVersion = 0; e.fingerprint = "test-rig";
+  e.model.traverse((o) => {
+    e.objectRest.set(o, { p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone() });
+    if (o.isBone) { e.bones.push(o); e.rest.set(o.uuid, { p: o.position.clone(), q: o.quaternion.clone() }); }
+  });
+  e.originalClips = [new T.AnimationClip("Original", 1, [new T.QuaternionKeyframeTrack("Head.quaternion", [0, 1], [0,0,0,1,0,0,0,1])])];
+  const base = { preset: "idle", duration: 2, strength: 1, speed: 1, mirror: false, mapping: autoMap(e.bones.map((b) => b.name)), calibration: defaultCalibration(), keys: [], rootMotion: false, footIK: true, fps: 30 };
+  for (const [asset, descriptor] of Object.entries(LIBRARY.clips)) {
+    const buffer = fs.readFileSync("public/skeletal-animation/motions/" + descriptor.file);
+    e.motionCache.set(asset, new MotionData(descriptor, buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)));
+  }
+  // Preset loading is local in this test; the bake/retarget/sample paths are real.
+  e.preparePreset = async (id) => { assert(PRESETS.some((p) => p.id === id)); };
+  e.configure(base); e.useClip(e.originalClips[0]); e.time = 0.35; e.playing = false; e.loop = false;
+  const references = await referenceData(e, ["idle", "walk"]);
+  assert.equal(references.length, 2);
+  assert(references.every((r) => r.tracks.length === 17 && r.times.length >= 9));
+  assert(references.every((r) => r.tracks.every((t) => t.rotations.length === r.times.length * 4)));
+  assert.notDeepEqual(references[0].tracks, references[1].tracks);
+  assert.equal(e.activeClip, e.originalClips[0]); assert.equal(e.settings, base); assert.equal(e.time, .35); assert.equal(e.playing, false); assert.equal(e.loop, false);
+  const rig = rigContext(e), boneNames = rig.bones.map((b) => b.name);
+  const value = { name: "AI Nod", duration: 1, loop: false, times: [0, .5, 1], tracks: [{ bone: "Head", rotations: [0,0,0,2,.2,0,0,1.99,0,0,0,-1] }], rootPositions: [] };
+  const validated = validateAnimation(value, boneNames, 2, "Hips");
+  assert.equal(validated.tracks[0].rotations[3], 1);
+  assert.equal(value.tracks[0].rotations[3], 2, "validation must not mutate API output");
+  const rounded = validateAnimation({ ...value, times: [-0.00001, .5, 1.0001] }, boneNames, 2, "Hips");
+  assert.deepEqual(rounded.times, [0, .5, 1]); assert.equal(rounded.normalization.length, 2);
+  const missingEndpoints = { ...value, times: [.1, .5, .9], rootPositions: [0,1,0, .5,1,0, 1,1,0] };
+  const untouched = JSON.stringify(missingEndpoints);
+  const padded = validateAnimation(missingEndpoints, boneNames, 2, "Hips");
+  assert.deepEqual(padded.times, [0, .1, .5, .9, 1]);
+  assert.equal(padded.tracks[0].rotations.length, 20); assert.equal(padded.rootPositions.length, 15);
+  assert.deepEqual(padded.tracks[0].rotations.slice(0, 4), padded.tracks[0].rotations.slice(4, 8));
+  assert.deepEqual(padded.tracks[0].rotations.slice(-4), padded.tracks[0].rotations.slice(-8, -4));
+  assert.deepEqual(padded.rootPositions.slice(0, 3), [0,1,0]); assert.deepEqual(padded.rootPositions.slice(-3), [1,1,0]);
+  assert.equal(JSON.stringify(missingEndpoints), untouched, "timeline repair must not mutate raw AI arrays");
+  const denseTimes = Array.from({ length: 131 }, (_, i) => i * 2 / 130);
+  const dense = {
+    ...value, duration: 2, times: denseTimes,
+    tracks: [{ bone: "Head", rotations: denseTimes.flatMap((t) => new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0), t * .3).toArray()) }],
+    rootPositions: denseTimes.flatMap((t) => [t, 1, 0]),
+  };
+  const sampled = validateAnimation(dense, boneNames, 2, "Hips");
+  assert.equal(sampled.times.length, 65); assert.equal(sampled.times[0], 0); assert.equal(sampled.times.at(-1), 2);
+  assert.equal(sampled.tracks[0].rotations.length, 65 * 4); assert.equal(sampled.rootPositions.length, 65 * 3);
+  const sampledClip = animationClip(sampled, "Hips");
+  const rotationSampler = sampledClip.tracks[0].createInterpolant(), positionSampler = sampledClip.tracks[1].createInterpolant();
+  for (const t of [0, .23, .99, 1.61, 2]) {
+    const actual = new T.Quaternion().fromArray(rotationSampler.evaluate(t));
+    const expected = new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0), t * .3);
+    assert(actual.angleTo(expected) < .001, "dense quaternion sampling must preserve interpolated rotation");
+    assert(Math.abs(positionSampler.evaluate(t)[0] - t) < 1e-6, "root position must use the same sampled timeline");
+  }
+  for (const patch of [
+    { duration: NaN }, { times: [0, .5, .5, 1] }, { times: [0, .5] },
+    { times: [0, .7, .5] }, { times: [-.2, .5, 1] }, { times: [0, .5, 1.2] },
+    { times: [0] }, { times: Array.from({ length: 2050 }, (_, i) => i / 2049) },
+    { tracks: [{ bone: "fake", rotations: value.tracks[0].rotations }] },
+    { tracks: [value.tracks[0], value.tracks[0]] },
+    { tracks: [{ bone: "Head", rotations: [0,0,0,0,0,0,0,1,0,0,0,1] }] },
+    { tracks: [{ bone: "Head", rotations: [0,0,0,1] }] },
+    { rootPositions: [0,0,0] }, { rootPositions: [100,0,0,100,0,0,100,0,0] },
+  ]) assert.throws(() => validateAnimation({ ...value, ...patch }, boneNames, 2, "Hips"), /AI 动画数据无效/);
+  assert.throws(() => validateAnimation({ ...value, rootPositions: [0,1,0,0,1,0,0,1,0] }, boneNames, 2), /根骨骼/);
+  const clip = animationClip(validated, "Hips");
+  e.useClip(clip); e.evaluate(.5);
+  assert(e.bones.find((b) => b.name === "Head").quaternion.x > .09);
+  assert.equal(e.bones.find((b) => b.name === "LeftLowerLeg").position.y, -.43, "generated rotation must preserve bone lengths");
+  // Mock API validates the two separate requests and the actual reference payload.
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body); calls.push(body);
+    assert.equal(init.headers.Authorization, "Bearer test-key");
+    assert.equal(body.response_format.json_schema.strict, true);
+    return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(calls.length === 1 ? { intent: "generate", message: "参考待机与行走", references: ["idle", "walk"] } : value) } }] });
+  };
+  const config = { baseUrl: "https://api.openai.com/v1", apiKey: "test-key", model: "gpt-4.1" };
+  const history = [{ role: "user", content: "生成点头动画" }], signal = new AbortController().signal;
+  const plan = await planMotion(config, history, rig, signal);
+  const generated = await generateMotion(config, history, rig, references, null, signal);
+  assert.deepEqual(plan.references, ["idle", "walk"]);
+  assert.equal(validateAnimation(generated, boneNames, 2, "Hips").name, "AI Nod");
+  const sent = JSON.parse(calls[1].messages.at(-1).content);
+  assert(sent.referenceAnimations[1].tracks.length === 17);
+  assert(sent.targetRig.bones.length === 17); assert.equal(sent.currentAnimation, null);
+  const deepseekConfig = { baseUrl: "https://api.deepseek.com", apiKey: "deepseek-test-key", model: "deepseek-flash" };
+  const deepseekCalls = [];
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, "https://api.deepseek.com/v1/chat/completions");
+    assert.equal(init.headers.Authorization, "Bearer deepseek-test-key");
+    const body = JSON.parse(init.body); deepseekCalls.push(body);
+    assert.equal(body.model, "deepseek-flash"); assert.equal(body.response_format.type, "json_object");
+    assert.equal(body.max_completion_tokens, undefined); assert.equal(body.response_format.json_schema, undefined);
+    assert.equal(body.thinking.type, "disabled"); assert(body.messages[0].content.includes('"properties"'));
+    return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(deepseekCalls.length === 1 ? { intent: "generate", message: "参考待机与行走", references: ["idle", "walk"] } : value) } }] });
+  };
+  assert.deepEqual((await planMotion(deepseekConfig, history, rig, signal)).references, ["idle", "walk"]);
+  assert.equal(validateAnimation(await generateMotion(deepseekConfig, history, rig, references, null, signal), boneNames, 2, "Hips").name, "AI Nod");
+  assert.equal(deepseekCalls[0].max_tokens, 2000); assert.equal(deepseekCalls[1].max_tokens, 16000);
+  const badOutput = { ...value, times: [0, .5, 1.2] };
+  let repairError;
+  try { validateAnimation(badOutput, boneNames, 2, "Hips"); } catch (error) { repairError = error.message; }
+  assert(repairError.includes("末帧 1.2"));
+  await generateMotion(deepseekConfig, history, rig, references, null, signal, { error: repairError, animation: badOutput });
+  const correction = JSON.parse(deepseekCalls[2].messages.at(-1).content).correction;
+  assert.equal(correction.validationError, repairError); assert.deepEqual(correction.previousInvalidAnimation, badOutput);
+  assert(deepseekCalls[2].messages.some((message) => message.content.includes("固定 17 帧")));
+  const approximateIds = ["idle", "walk", "run", "jump", "wave", "punch"];
+  const approximateMessage = "没有完整匹配的预置，将结合移动、重心变化和手臂姿态制作目标动作。";
+  let approximatePlanCalls = 0;
+  globalThis.fetch = async (_url, init) => {
+    approximatePlanCalls++;
+    const body = JSON.parse(init.body);
+    assert(body.messages.some((message) => message.content.includes("即使没有完全匹配") && message.content.includes("2–6")));
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ intent: "generate", message: approximateMessage, references: approximateIds }) } }] });
+  };
+  const approximatePlan = await planMotion(deepseekConfig, [{ role: "user", content: "生成目录中没有的骑行迎风动作" }], rig, signal);
+  assert.deepEqual(approximatePlan.references, approximateIds); assert.equal(approximatePlanCalls, 1);
+  const approximateData = await referenceData(e, approximatePlan.references, signal);
+  assert.equal(approximateData.length, 6);
+  assert(approximateData.every((reference) => reference.tracks.length === 17 && reference.description && reference.category && reference.mode && reference.sourceClip));
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body), payload = JSON.parse(body.messages.at(-1).content);
+    assert.deepEqual(payload.referenceAnimations.map((reference) => reference.id), approximateIds, "all selected references must be uploaded, including references beyond the previous three-item limit");
+    assert(payload.referenceAnimations.every((reference) => reference.tracks.every((track) => track.rotations.length === reference.times.length * 4)));
+    assert(body.messages.some((message) => message.role === "assistant" && message.content === approximateMessage));
+    assert(body.messages.some((message) => message.content.includes("不要直接对全部四元数求平均")));
+    return Response.json({ choices: [{ message: { content: JSON.stringify(value) } }] });
+  };
+  await generateMotion(deepseekConfig, [...history, { role: "assistant", content: approximatePlan.message }], rig, approximateData, null, signal);
+  for (const initialIds of [[], ["idle"], ["idle", "idle"], PRESETS.slice(0, 7).map((preset) => preset.id)]) {
+    let selections = 0;
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(init.body); selections++;
+      if (selections === 2) assert(body.messages.at(-1).content.includes("重新选择 2–6 个不同"));
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ intent: "generate", message: "选择两个互补动作", references: selections === 1 ? initialIds : ["idle", "walk"] }) } }] });
+    };
+    assert.deepEqual((await planMotion(deepseekConfig, history, rig, signal)).references, ["idle", "walk"]);
+    assert.equal(selections, 2, "insufficient, duplicate or excessive references must trigger one reselection");
+  }
+  let invalidSelections = 0;
+  globalThis.fetch = async () => { invalidSelections++; return Response.json({ choices: [{ message: { content: JSON.stringify({ intent: "generate", message: "只有一个", references: ["idle"] }) } }] }); };
+  await assert.rejects(planMotion(deepseekConfig, history, rig, signal), /2–6 个不同预置动作/);
+  assert.equal(invalidSelections, 2, "reselection must stop after one retry");
+  let ordinaryChatCalls = 0;
+  globalThis.fetch = async () => { ordinaryChatCalls++; return Response.json({ choices: [{ message: { content: JSON.stringify({ intent: "chat", message: "这是一个动画概念问题", references: [] }) } }] }); };
+  assert.deepEqual((await planMotion(deepseekConfig, [{ role: "user", content: "什么是四元数？" }], rig, signal)).references, []);
+  assert.equal(ordinaryChatCalls, 1, "ordinary questions must not request reference data");
+  let failedRequests = 0;
+  globalThis.fetch = async (url) => {
+    failedRequests++; assert.equal(url, "https://api.deepseek.com/v1/chat/completions");
+    return Response.json({ error: { message: "You have no credits remaining. https://platform.openai.com/settings/organization/billing/" } }, { status: 429 });
+  };
+  await assert.rejects(planMotion(deepseekConfig, history, rig, signal), (error) => error.message.includes("请求地址：https://api.deepseek.com/v1/chat/completions") && error.message.includes("不一致") && error.message.includes("不能据此判断"));
+  assert.equal(failedRequests, 1, "DeepSeek errors must never trigger a fallback to OpenAI");
+  globalThis.fetch = async () => Response.json({ error: { message: "Insufficient Balance" } }, { status: 402 });
+  await assert.rejects(planMotion(deepseekConfig, history, rig, signal), /DeepSeek 平台/);
+  globalThis.fetch = async () => Response.json({ error: { message: "Rate Limit Reached" } }, { status: 429 });
+  await assert.rejects(planMotion(deepseekConfig, history, rig, signal), /请求频率或并发限制/);
+  globalThis.fetch = async () => Response.json({ choices: [{ finish_reason: "stop", message: { content: "   " } }] });
+  await assert.rejects(planMotion(deepseekConfig, history, rig, signal), /空的 JSON/);
+  globalThis.fetch = async () => Response.json({ choices: [{ finish_reason: "length", message: { content: "{}" } }] });
+  await assert.rejects(planMotion(config, history, rig, signal), /长度上限/);
+  globalThis.fetch = async () => { throw new TypeError("fetch failed"); };
+  await assert.rejects(planMotion(config, history, rig, signal), /跨域/);
+  globalThis.fetch = async () => Response.json({ choices: [{ message: { content: JSON.stringify({ intent: "generate", message: "x", references: ["invented"] }) } }] });
+  await assert.rejects(planMotion(config, history, rig, signal), /无效的参考/);
+  const cancelled = new AbortController(); cancelled.abort();
+  await assert.rejects(referenceData(e, ["idle"], cancelled.signal));
+  globalThis.fetch = originalFetch;
+  // GLTFExporter relies on browser FileReader; a Blob-backed shim is enough here.
+  globalThis.FileReader = class {
+    readAsArrayBuffer(blob) { blob.arrayBuffer().then((result) => { this.result = result; this.onloadend?.(); }); }
+    readAsDataURL(blob) { blob.arrayBuffer().then((result) => { this.result = `data:${blob.type};base64,${Buffer.from(result).toString("base64")}`; this.onloadend?.(); }); }
+  };
+  const glb = await e.export([clip], true);
+  const view = new DataView(glb); assert.equal(view.getUint32(0, true), 0x46546c67);
+  const json = JSON.parse(new TextDecoder().decode(new Uint8Array(glb, 20, view.getUint32(12, true))).trim());
+  assert.equal(json.animations.length, 2); assert.equal(json.animations[0].name, "Original"); assert.equal(json.animations[1].name, "AI Nod");
+  assert.equal(json.animations[1].extras.motionLab.source, "AI Motion Lab"); assert(json.skins.length);
+  // Actual HTTP proxy, with a fake upstream. Covers CORS preflight and token auth.
+  assert.throws(() => createMotionProxy({ apiKey: "server-secret", accessToken: "" }), /MOTION_PROXY_TOKEN/);
+  let upstreamCall;
+  proxy = createMotionProxy({ origins: ["https://5163.xyz"], apiKey: "server-secret", accessToken: "proxy-token", fetchImpl: async (url, init) => { upstreamCall = { url, init }; return Response.json(url.endsWith("/models") ? { data: [{ id: "test-model" }] } : { choices: [] }); } });
+  await new Promise((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${proxy.address().port}/v1/chat/completions`;
+  const preflight = await fetch(url, { method: "OPTIONS", headers: { Origin: "https://5163.xyz", "Access-Control-Request-Headers": "authorization,content-type" } });
+  assert.equal(preflight.status, 204); assert.equal(preflight.headers.get("Access-Control-Allow-Origin"), "https://5163.xyz");
+  assert.equal((await fetch(url, { headers: { Origin: "https://evil.example" } })).status, 403);
+  const post = (token, body) => fetch(url, { method: "POST", headers: { Origin: "https://5163.xyz", Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) });
+  assert.equal((await post("wrong", {})).status, 401);
+  assert.equal((await post("proxy-token", "{" )).status, 400);
+  assert.equal((await post("proxy-token", { model: "gpt-4.1", messages: history, max_completion_tokens: 100000, upstream: "https://evil.example" })).status, 200);
+  assert.equal(upstreamCall.url, "https://api.openai.com/v1/chat/completions");
+  assert.equal(upstreamCall.init.headers.Authorization, "Bearer server-secret");
+  assert.equal(JSON.parse(upstreamCall.init.body).max_completion_tokens, 16000);
+  const modelUrl = url.replace("/chat/completions", "/models");
+  const modelsPreflight = await fetch(modelUrl, { method: "OPTIONS", headers: { Origin: "https://5163.xyz", "Access-Control-Request-Method": "GET" } });
+  assert.equal(modelsPreflight.status, 204); assert(modelsPreflight.headers.get("Access-Control-Allow-Methods").includes("GET"));
+  assert.equal((await fetch(modelUrl)).status, 401);
+  const modelResponse = await fetch(modelUrl, { headers: { Origin: "https://5163.xyz", Authorization: "Bearer proxy-token" } });
+  assert.equal(modelResponse.status, 200); assert.deepEqual(await modelResponse.json(), { data: [{ id: "test-model" }] });
+  assert.equal(upstreamCall.url, "https://api.openai.com/v1/models"); assert.equal(upstreamCall.init.method, "GET");
+  assert.equal(upstreamCall.init.headers.Authorization, "Bearer server-secret"); assert.equal(upstreamCall.init.body, undefined);
+  assert.equal((await fetch(modelUrl, { method: "POST", headers: { Authorization: "Bearer proxy-token" } })).status, 405);
+  assert.equal((await fetch(modelUrl + "/other", { headers: { Authorization: "Bearer proxy-token" } })).status, 404);
+  assert.equal((await post("proxy-token", " ".repeat(2 * 1024 * 1024 + 1))).status, 413);
+  console.log("PASS: timeline rounding/padding/dense resampling, correction context, DeepSeek/OpenAI protocols, model catalog, real retargeted references, animation playback/GLB export and proxy CORS/auth/body limits.");
+} finally {
+  globalThis.fetch = originalFetch;
+  if (proxy) { proxy.closeAllConnections(); await new Promise((resolve) => proxy.close(resolve)); }
+  fs.rmSync(temporary, { recursive: true, force: true });
+}

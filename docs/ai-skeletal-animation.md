@@ -1,0 +1,121 @@
+# AI 骨骼动画工作室
+
+文章入口：`/posts/53.ai-skeletal-animation/`；应用入口：`/ai-skeletal-animation/`。
+页面沿用 51 工作室的 Three.js 引擎、示例角色、58 个 CC0 预置、自动映射、校准缓存与 GLB 导出。
+
+## 使用
+
+1. 导入包含骨骼、蒙皮与纹理的独立 `.glb`（最大 100 MB），也可直接使用示例角色。
+2. 在“连接设置”填写 API Base URL、API Key。停止输入约 700 毫秒后自动请求该接口的 `GET /v1/models`，在模型下拉框中选择，也可点击“刷新模型”或手动填写。修改 Key 或地址会取消旧请求并清空旧列表，刷新不会覆盖当前模型选择。无 Key 的自建服务可以手动刷新。列表为空、权限不足或兼容服务未实现模型接口时，仍可手动填写模型名。默认 OpenAI `/v1`、`gpt-4.1`；模型列表不表示支持所有 API 能力，所选模型还必须支持 Chat Completions，以及 OpenAI Structured Outputs 或 DeepSeek JSON Output。ChatGPT 网页订阅不能代替 API Key 与 API 额度。
+3. 在“骨骼映射”核对角色对应；复杂体型先在 51 工作室校准并导出 GLB，再导入这里。生成后映射锁定，避免修改后影响已有动作。
+4. 描述动作。AI 先选择 2–6 个不同的参考；即使没有完全匹配的动作，也会请求多个近似或互补动作，并解释组合依据。客户端再向 AI 发送真实参考帧和当前骨架，最后校验并预览新动作。普通动画问答只进行第一步。
+5. 选中一个 AI 动画后继续对话，可基于其数据生成新版本。旧版本保留。选中预置或原有动画后创作会使用需求与预置参考，不把它当作已有 AI 版本。
+6. 导出 GLB，包含原模型、原动画和本次所有生成版本。拖动中间分隔条调整宽度；也支持方向键调整、Home 或双击恢复默认。
+
+密钥仅在页面内存，不写入 localStorage、文件或模型。只保存 API 地址和模型名。
+发送的是骨架名称、层级、绑定姿态、所选预置的采样帧、当前 AI 动画和最近对话；网格和纹理留在浏览器。
+动画与对话不持久化，刷新前请导出。生成过程通常分两次 API 调用。参考数量不合要求时最多额外请求一次重选；返回数据仍有无法在本地修复的结构错误时，页面会显示修正进度，并额外调用一次 AI 修正，最多一次，不会无限重试。调用会产生相应 API 费用。
+
+## 数据协议与限制
+
+第一步向 AI 发送预置目录，让它返回 `{intent, message, references}`。生成任务必须选择 2–6 个不同 ID，普通问答保持空列表；选择太少、重复后不足两个或超过六个时，客户端最多再请求 AI 重选一次，不随意补入无关动作。选择说明会随对话传给第二步。
+第二步使用 51 的引擎把已选预置重定向到当前角色，然后按每动作 9–25 帧采样，发送绝对局部四元数和根骨骼位置，并附带各动作的描述、分类、循环模式和来源片段名。所有已选动作都会发送，不再限制为三个；AI 可按身体部位或动作阶段组合近似参考。参考采样用于控制上下文体积，不是把整个二进制资源发给模型。
+生成协议为：
+
+```json
+{
+  "name": "轻轻点头",
+  "duration": 1,
+  "loop": false,
+  "times": [0, 0.5, 1],
+  "tracks": [{"bone": "Head", "rotations": [0,0,0,1, 0.1,0,0,0.995, 0,0,0,1]}],
+  "rootPositions": []
+}
+```
+
+`rotations` 为按时间轴展平的绝对局部 `[x,y,z,w]` 四元数；`rootPositions` 为空或按相同时间轴展平的根骨骼绝对局部 `[x,y,z]`。
+生成指令要求 17 帧：先选择 duration，再令 `times[i] = duration * i / 16`，所有旋转和位移使用相同时间轴，避免照搬不同时长的参考帧。
+
+客户端限制时长 0.2–12 秒，先校验未知/重复骨骼、递增时间、原始数组长度、非有限数值、四元数长度和位移范围。起止时间在 `max(0.0001 秒, duration × 0.001)` 内的小数误差会对齐边界；缺少起止帧时，复制最近的姿态与根位置补齐，按轨道外推的保持姿态语义处理。输入超过 65 帧但不超过 2049 帧且各轨道完整时，用四元数插值与位置线性插值统一采样到 65 帧；输出保留 2–65 帧，处理结果会在对话中说明。归一化不会修改原始返回对象。
+
+乱序、重复时间、明显超出时长以及轨道长度不一致仍会拒绝，并显示实际帧数或时间。页面会将这类错误和有大小限制的上一版数据交回 AI 修正一次；仍不合格则停止，不添加本次动画，保留已有动作。不执行 AI 代码。
+只有根骨骼允许位移，其他关节保留绑定位置，避免修改骨长。省略旋转轨道的骨骼保留绑定姿态。导出时写入 `extras.motionLab` 的循环和根位移元数据。
+
+AI 生成的是稀疏关键帧，由 Three.js 插值；参考动作使用现有重定向与 IK，但生成结果不再次经过 IK，不能保证足底完全贴地、无穿模或动作达到专业动捕质量。请在导出前检查；非人形骨架需要其他制作流程。
+
+OpenAI 与其他兼容服务使用 `response_format: json_schema` 与严格 schema。直连 `api.deepseek.com` 时，按 DeepSeek 协议自动使用 `response_format: json_object`、`max_tokens` 和关闭思考模式，并把所需 schema 写入 JSON 指令。两种模式返回的数据都经过相同的客户端骨骼与数值校验；不会执行模型代码，也不会在失败后改用另一个服务商。
+
+### DeepSeek 直连
+
+Base URL 填 `https://api.deepseek.com` 或 `https://api.deepseek.com/v1`，Key 使用自己的 DeepSeek API Key，再刷新并选择接口返回的模型。当前实现会请求 `https://api.deepseek.com/v1/models` 与 `https://api.deepseek.com/v1/chat/completions`。切换服务商后请确认模型也已切换，不要沿用 OpenAI 的模型名。
+
+连接设置会显示本次生成请求的完整地址，失败信息也会附上发出该请求时的地址。DeepSeek 官方将 402 定义为余额不足、429 定义为请求频率或并发限制。如果向 DeepSeek 发出的请求却返回 OpenAI 充值地址，页面会提示服务商信息不一致；应检查旧对话报错是否属于切换前的请求，或浏览器扩展、系统代理、网络网关是否改写了路由，不能仅凭那段文字认定 DeepSeek 余额不足。
+
+仓库附带的 Node 代理默认只转发 OpenAI；填写 DeepSeek 地址直连不会经过它。需要自行代理 DeepSeek 时，应配置专门的 DeepSeek 上游，同时保留相应请求参数，不能让 DeepSeek Key 经过固定的 OpenAI 上游。
+
+## 跨域方案
+
+这个仓库用 `output: "export"` 发布 GitHub Pages，静态页面不能运行 Next.js API Route。
+不同域名本身不是问题：浏览器会对包含 Authorization 和 JSON 的请求发 OPTIONS 预检，目标服务器正确响应 CORS 才允许页面读结果。
+`mode: "no-cors"` 会产生不可读的 opaque 响应；给网页加 `Access-Control-Allow-Origin`、关闭前端检查也无法修复目标 API 的跨域策略。
+
+### 方案一：API 允许浏览器直连
+
+Base URL 填 `https://api.openai.com/v1` 或受信任的兼容 API 地址，填自己的 Key。如果该服务的 CORS、网络或区域访问不支持，就使用代理。请不要把公共共享 Key 写进客户端源码或静态环境变量。
+
+### 方案二：独立代理 + 精确 CORS
+
+仓库提供 Node 20+、无额外依赖的代理：
+
+```sh
+npm run proxy:ai-motion
+```
+
+默认监听 `127.0.0.1:8787`，允许 `http://localhost:3000` 和 `http://127.0.0.1:3000`。
+本地开发时，页面 Base URL 填 `http://127.0.0.1:8787/v1`，Key 填自己的 API Key。
+生产环境由 HTTPS 反向代理暴露它，Base URL 比如 `https://ai.example.com/v1`，并设置：
+
+```sh
+export MOTION_ALLOWED_ORIGINS='https://5163.xyz'
+npm run proxy:ai-motion
+```
+
+Origin 必须精确匹配协议、域名和端口，不带末尾 `/`。HTTPS 网页不要访问 HTTP 代理（mixed content）。
+若经容器网络绑定，可显式设 `MOTION_PROXY_HOST=0.0.0.0`，并用防火墙限制对外访问。
+CORS 不是身份验证：非浏览器客户端仍可调用。默认代理只转发访问者自己的 Key，固定请求 OpenAI 的 `POST /v1/chat/completions` 和 `GET /v1/models`，两者使用相同的身份验证与 Origin 限制，不接受自定义上游。已有代理进程需要重启以支持新增的模型列表接口。
+
+如需把真实 Key 保存在服务端，使用部署平台 Secret 或当前终端隐藏输入，设置 `OPENAI_API_KEY`，同时必须设置高强度 `MOTION_PROXY_TOKEN`。
+页面 Key 栏填写的是代理令牌，此时不会把真实 OpenAI Key 发送到浏览器。代理令牌只适合自己的工具或受控用户，公共多用户产品应改用登录会话、用户限流与配额。
+不要把 Secret 提交到仓库、写到命令参数或打印日志。代理限制 Origin、路径、方法、2 MB 请求体、输出 token 数与超时，禁止匿名使用服务端 Key。
+
+### 方案三：Nginx 同域代理（可控制网站入口时推荐）
+
+让静态站和 API 使用同一个对外 Origin。Node 代理仍运行在 `127.0.0.1:8787`，Nginx 增加：
+
+```nginx
+location /api/ai/ {
+    proxy_pass http://127.0.0.1:8787/;
+    proxy_http_version 1.1;
+    proxy_set_header Authorization $http_authorization;
+    proxy_set_header Origin $http_origin;
+    proxy_read_timeout 180s;
+    client_max_body_size 2m;
+    proxy_buffering off;
+}
+```
+
+将代理的 `MOTION_ALLOWED_ORIGINS` 配成本站域名，页面 Base URL 填 `/api/ai/v1`。
+浏览器只访问本站，服务端访问 OpenAI，避免浏览器到上游的 CORS 限制。
+GitHub Pages 自身不能配置 Nginx；需要额外网关、服务器或 Worker。也可以把同样的固定上游代理部署到 Cloudflare Worker/其他函数平台，正确处理 OPTIONS、Origin 和密钥验证；这仍然需要单独部署，静态构建不会自动启动代理。
+
+## 检查
+
+```sh
+npm run test:ai-skeletal-animation
+npm run test:skeletal-animation
+npm run build
+```
+
+测试使用本地 mock API，不消耗真实 API 额度。真正的模型生成效果、账号权限、额度与部署域名 CORS 需要配置后实测。
+
+参考：[OpenAI 模型列表](https://developers.openai.com/api/reference/resources/models/methods/list)、[OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)、[OpenAI API Key 安全建议](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety)、[DeepSeek JSON Output](https://api-docs.deepseek.com/guides/json_mode/)、[DeepSeek 错误码](https://api-docs.deepseek.com/quick_start/error_codes/)。

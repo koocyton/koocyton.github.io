@@ -494,6 +494,15 @@ export class MotionEngine {
     this.calibrationPreview = bindPose;
     this.poseVersion++;
   }
+  /** Imported default transforms, independent of the currently displayed pose. */
+  restTransform(object: THREE.Object3D) {
+    const rest = this.objectRest.get(object);
+    return {
+      position: (rest?.p ?? object.position).toArray(),
+      rotation: (rest?.q ?? object.quaternion).toArray(),
+      scale: (rest?.s ?? object.scale).toArray(),
+    };
+  }
   calibrationDocument(): CalibrationDocument {
     return {
       version: 1,

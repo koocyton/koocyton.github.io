@@ -7,7 +7,7 @@ export default function Footer() {
   if (
     pathname?.startsWith("/medical-guides") ||
     pathname?.startsWith("/inquiry-chat") ||
-    pathname?.startsWith("/skeletal-animation")
+    (pathname?.startsWith("/skeletal-animation") || pathname?.startsWith("/ai-skeletal-animation"))
   ) {
     return null;
   }

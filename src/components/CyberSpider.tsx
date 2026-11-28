@@ -339,7 +339,8 @@ function drawLaser(ctx: CanvasRenderingContext2D, from: Point, to: Point, time: 
 }
 
 export default function CyberSpider() {
-  const editor = usePathname()?.startsWith("/skeletal-animation");
+  const pathname = usePathname();
+  const editor = pathname?.startsWith("/skeletal-animation") || pathname?.startsWith("/ai-skeletal-animation");
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [active, setActive] = useState(false);
 
