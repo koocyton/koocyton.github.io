@@ -3,9 +3,11 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "predev": "rm -rf .next/dev",
+    "sync:post-assets": "node scripts/sync-post-assets.mjs",
+    "predev": "npm run sync:post-assets && rm -rf .next/dev",
     "dev": "next dev",
-    "dev:webpack": "rm -rf .next/dev && next dev --webpack",
+    "dev:webpack": "npm run sync:post-assets && rm -rf .next/dev && next dev --webpack",
+    "prebuild": "npm run sync:post-assets",
     "build": "next build",
     "start": "next start",
     "lint": "next lint",

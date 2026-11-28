@@ -13,6 +13,9 @@
 # production
 /build
 
+# Generated post assets (existing tracked files remain tracked)
+/public/posts/
+
 # misc
 .DS_Store
 *.pem
