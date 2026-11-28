@@ -40,6 +40,12 @@ try {
   const { autoMap } = await import(
     pathToFileURL(path.join(temporary, "rig.mjs"))
   );
+  const {
+    suggestMapping,
+    analyzeRig,
+    readCalibrationDocument,
+    defaultCalibration,
+  } = await import(pathToFileURL(path.join(temporary, "calibration.mjs")));
   const { PRESETS } = await import(
     pathToFileURL(path.join(temporary, "presets.mjs"))
   );
@@ -267,6 +273,85 @@ try {
   const goal = new T.Vector3(0.4, -1.5, 0.2);
   solveTwoBoneIK(a, b, c, goal, new T.Vector3(0, -0.5, 1));
   assert(c.getWorldPosition(new T.Vector3()).distanceTo(goal) < 1e-5);
+  // Joints without semantic names still need a usable humanoid mapping.
+  const unnamed = createDemo();
+  const unnamedBones = [];
+  unnamed.traverse((o) => {
+    if (o.isBone) unnamedBones.push(o);
+  });
+  unnamed.updateMatrixWorld(true);
+  const named = autoMap(unnamedBones.map((b) => b.name));
+  const previousNames = unnamedBones.map((b) => b.name);
+  unnamedBones.forEach((b, i) => {
+    b.name = `joint_${String(i).padStart(2, "0")}`;
+  });
+  const guessed = suggestMapping(unnamedBones).mapping;
+  for (const [role, name] of Object.entries(named)) {
+    assert.equal(
+      guessed[role],
+      unnamedBones[previousNames.indexOf(name)].name,
+      `${role} should be inferred from the joint position`,
+    );
+  }
+  const tipped = createDemo();
+  const tippedBones = [];
+  tipped.traverse((o) => {
+    if (o.isBone) tippedBones.push(o);
+  });
+  const headBone = tippedBones.find((b) => b.name === "Head");
+  const headEnd = new T.Bone();
+  headEnd.name = "HeadEnd";
+  headEnd.position.y = 0.02;
+  headBone.add(headEnd);
+  tippedBones.push(headEnd);
+  tipped.updateMatrixWorld(true);
+  const tippedNames = tippedBones.map((b) => b.name);
+  const tippedNamed = autoMap(tippedNames);
+  tippedBones.forEach((b, i) => {
+    b.name = `tip_${i}`;
+  });
+  const withEnd = suggestMapping(tippedBones).mapping;
+  assert.equal(
+    withEnd.head,
+    tippedBones[tippedNames.indexOf(tippedNamed.head)].name,
+    "A short head-end marker must not replace the head joint",
+  );
+  assert.equal(
+    Object.values(withEnd).includes(tippedBones[tippedNames.indexOf("HeadEnd")].name),
+    false,
+  );
+  const mismatched = { ...guessed, leftHand: guessed.rightFoot };
+  const broken = analyzeRig(unnamed, unnamedBones, mismatched);
+  assert(
+    broken.issues.some(
+      (issue) => issue.severity === "error" && issue.roles.includes("leftHand"),
+    ),
+    "A hand placed on the opposite foot must fail the chain check",
+  );
+  assert.throws(
+    () => readCalibrationDocument({ kind: "other" }, []),
+    /校准 JSON/,
+  );
+  const restored = readCalibrationDocument(
+    {
+      version: 1,
+      kind: "motion-lab-calibration",
+      fingerprint: "rig-test",
+      mapping: { hips: unnamedBones[0].name, nope: "missing" },
+      calibration: {
+        ...defaultCalibration("测试角色"),
+        yaw: 400,
+        gains: { ...defaultCalibration().gains, height: 9 },
+      },
+    },
+    unnamedBones.map((b) => b.name),
+  );
+  assert.equal(restored.mapping.hips, unnamedBones[0].name);
+  assert.equal(restored.mapping.spine, undefined);
+  assert.equal(restored.calibration.name, "测试角色");
+  assert.equal(restored.calibration.yaw, 180);
+  assert.equal(restored.calibration.gains.height, 1.5);
+  assert.equal(restored.calibration.confirmed, false);
   // Default modes are suitable for a game state machine.
   for (const id of [
     "punch",

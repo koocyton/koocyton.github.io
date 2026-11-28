@@ -813,6 +813,40 @@ export class MotionEngine {
   select(id: string) {
     this.selected = id;
     this.selection.visible = Boolean(id);
+    const radius = Math.max(
+      0.045,
+      this.modelHeight * this.wrapper.scale.x * 0.03,
+    );
+    this.selection.scale.setScalar(radius / 0.018);
+  }
+  /** Nearest joint under a viewport click. Empty when the click misses every bone. */
+  pickBone(clientX: number, clientY: number) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (!rect.width || !rect.height || !this.bones.length) return "";
+    const px = clientX - rect.left,
+      py = clientY - rect.top;
+    let best = "",
+      bestDistance = 28 ** 2,
+      bestDepth = Infinity;
+    for (const bone of this.bones) {
+      const projected = bone
+        .getWorldPosition(new THREE.Vector3())
+        .project(this.camera);
+      if (projected.z < -1 || projected.z > 1) continue;
+      const x = (projected.x * 0.5 + 0.5) * rect.width,
+        y = (-projected.y * 0.5 + 0.5) * rect.height,
+        distance = (x - px) ** 2 + (y - py) ** 2;
+      if (
+        distance <= 28 ** 2 &&
+        (distance < bestDistance - 36 ||
+          (Math.abs(distance - bestDistance) <= 36 && projected.z < bestDepth))
+      ) {
+        best = bone.uuid;
+        bestDistance = distance;
+        bestDepth = projected.z;
+      }
+    }
+    return best;
   }
   skeleton(visible: boolean) {
     if (this.helper) this.helper.visible = visible;

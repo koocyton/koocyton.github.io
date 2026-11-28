@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ROLES, type Mapping, type Role } from "@/lib/skeletal-animation/rig";
 import {
   GAIN_FIELDS,
@@ -76,6 +76,11 @@ export default function CalibrationPanel(p: Props) {
     [filter, setFilter] = useState(""),
     [bind, setBind] = useState(true);
   const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    p.onSelect(selected, p.mapping[selected]);
+    // Highlight the starting joint once, when this character's panel opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const errors = p.analysis.issues.filter((i) => i.severity === "error"),
     warnings = p.analysis.issues.filter((i) => i.severity === "warning"),
     count = Object.values(p.mapping).filter(Boolean).length;
@@ -159,7 +164,9 @@ export default function CalibrationPanel(p: Props) {
               动作预览
             </button>
           </div>
-          <p>选择部位会在模型上高亮。左右以角色自身为准。</p>
+          <p>
+            选择部位会在模型上高亮。也可以直接点模型上的关节，指定给当前部位。左右以角色自身为准。
+          </p>
         </div>
         {tab === "mapping" && (
           <>

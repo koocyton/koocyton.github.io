@@ -245,11 +245,19 @@ export function suggestMapping(
     );
     assign("chest", branchTorso ?? central[Math.min(1, central.length - 1)]);
     const top = central[central.length - 1];
+    const below = central[central.length - 2];
+    const neckLength = below
+      ? point(below).distanceTo(
+          point(central[Math.max(0, central.length - 3)]),
+        )
+      : height;
+    // Only skip a leaf when it is a short end marker, not the head joint itself.
     const head =
       top &&
-      central.length > 3 &&
-      point(top).distanceTo(point(central[central.length - 2])) < height * 0.09
-        ? central[central.length - 2]
+      below &&
+      point(top).distanceTo(point(below)) <
+        Math.min(height * 0.06, neckLength * 0.45)
+        ? below
         : top;
     assign("head", head);
     const hi = central.indexOf(head);

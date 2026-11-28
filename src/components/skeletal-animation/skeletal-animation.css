@@ -2318,6 +2318,9 @@
 .sa-app.is-calibrating .sa-timeline {
   opacity: 0.5;
 }
+.sa-app.is-calibrating .sa-canvas canvas {
+  cursor: crosshair;
+}
 .sa-calibration {
   min-width: 0;
   min-height: 0;

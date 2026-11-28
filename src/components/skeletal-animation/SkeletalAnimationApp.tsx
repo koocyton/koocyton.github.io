@@ -10,6 +10,7 @@ import {
   ROLES,
   type Mapping,
   type MotionSettings,
+  type Role,
   type PoseKey,
   type PresetId,
 } from "@/lib/skeletal-animation/presets";
@@ -105,6 +106,8 @@ export default function SkeletalAnimationApp() {
   const [selectedBone, setSelectedBone] = useState(""),
     [rotation, setRotation] = useState<[number, number, number]>([0, 0, 0]);
   const [calibrationOpen, setCalibrationOpen] = useState(false);
+  const [calRole, setCalRole] = useState<Role>("hips");
+  const pickPointer = useRef<{ x: number; y: number } | null>(null);
   const calibrationSnapshot = useRef<{
     settings: MotionSettings;
     time: number;
@@ -289,6 +292,27 @@ export default function SkeletalAnimationApp() {
   };
   const update = (patch: Partial<MotionSettings>) =>
     setSettings((s) => ({ ...s, ...patch }));
+  const assignBone = (role: Role, name: string) => {
+    setCalRole(role);
+    setSettings((s) => {
+      const mapping = { ...s.mapping };
+      for (const [other, value] of Object.entries(mapping))
+        if (value === name && name) delete mapping[other as Role];
+      if (name) mapping[role] = name;
+      else delete mapping[role];
+      return {
+        ...s,
+        mapping,
+        calibration: {
+          ...(s.calibration ?? defaultCalibration()),
+          confirmed: false,
+        },
+      };
+    });
+    engine.current?.select(
+      info?.bones.find((b) => b.name === name)?.id ?? "",
+    );
+  };
   const beginCalibration = (basis = settings, fresh = false) => {
     const e = engine.current;
     if (!e || calibrationSnapshot.current) return;
@@ -305,6 +329,11 @@ export default function SkeletalAnimationApp() {
     e.setCalibrationPreview(true);
     e.skeleton(true);
     e.select("");
+    e.renderer.domElement.setAttribute(
+      "aria-label",
+      "校准视窗。点击关节可指定给当前部位，拖动可旋转视角",
+    );
+    setCalRole("hips");
     setPlaying(false);
     setShowSkeleton(true);
     setCalibrationOpen(true);
@@ -321,6 +350,10 @@ export default function SkeletalAnimationApp() {
     e.loop = snapshot.loop;
     e.skeleton(snapshot.skeleton);
     e.select(snapshot.selected);
+    e.renderer.domElement.setAttribute(
+      "aria-label",
+      "三维模型视窗，可拖动旋转、滚轮缩放",
+    );
     setSettings(next);
     setTime(snapshot.time);
     setPlaying(snapshot.playing);
@@ -861,6 +894,26 @@ export default function SkeletalAnimationApp() {
               setDragging(false);
               void load(e.dataTransfer.files[0]);
             }}
+            onPointerDown={(e) => {
+              if (e.target !== engine.current?.renderer.domElement) return;
+              pickPointer.current = { x: e.clientX, y: e.clientY };
+            }}
+            onPointerUp={(e) => {
+              const start = pickPointer.current;
+              pickPointer.current = null;
+              const view = engine.current;
+              if (
+                !start ||
+                !calibrationOpen ||
+                !view ||
+                e.target !== view.renderer.domElement ||
+                (e.clientX - start.x) ** 2 + (e.clientY - start.y) ** 2 > 25
+              )
+                return;
+              const id = view.pickBone(e.clientX, e.clientY);
+              const bone = info?.bones.find((b) => b.id === id);
+              if (bone) assignBone(calRole, bone.name);
+            }}
           >
             <div ref={viewport} className="sa-canvas" />
             <div className="sa-viewport-heading">
@@ -946,9 +999,11 @@ export default function SkeletalAnimationApp() {
             </div>
             <div className="sa-demo-pill">
               <span />{" "}
-              {info?.name.includes("示例角色")
-                ? "示例角色 · 随时导入你的 GLB"
-                : "模型仅在此浏览器处理"}
+              {calibrationOpen
+                ? `点选关节，对应${ROLES.find((r) => r[0] === calRole)?.[1] ?? "当前部位"}`
+                : info?.name.includes("示例角色")
+                  ? "示例角色 · 随时导入你的 GLB"
+                  : "模型仅在此浏览器处理"}
             </div>
             {(!ready || loading || presetLoading || fatal) && (
               <div className="sa-loading">
@@ -1144,11 +1199,12 @@ export default function SkeletalAnimationApp() {
               }))
             }
             onProfile={(calibration) => update({ calibration })}
-            onSelect={(_role, name) =>
+            onSelect={(role, name) => {
+              setCalRole(role);
               engine.current?.select(
                 info.bones.find((b) => b.name === name)?.id ?? "",
-              )
-            }
+              );
+            }}
             onAuto={() =>
               setSettings((s) => ({
                 ...s,
@@ -1659,6 +1715,15 @@ export default function SkeletalAnimationApp() {
             </article>
             <article>
               <Icon name="bone" />
+              <div>
+                <h3>校准新角色</h3>
+                <p>
+                  导入后会打开角色校准。骨骼名称能识别的自动对应，其余按关节位置推测，并标成待核对。可在示意图或下拉列表里改，也可以直接点模型上的关节。比例、朝向和局部姿态会用于之后的动作换算，并保存在这个浏览器。
+                </p>
+              </div>
+            </article>
+            <article>
+              <Icon name="play" />
               <div>
                 <h3>选择预设，检查适配</h3>
                 <p>
