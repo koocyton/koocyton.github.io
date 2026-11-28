@@ -127,6 +127,12 @@ for (const item of CATALOG) {
           .multiply(bone.getWorldQuaternion(new T.Quaternion()))
           .toArray(),
         direction: dir?.toArray() ?? null,
+        position: bone
+          .getWorldPosition(new T.Vector3())
+          .sub(hipBind)
+          .applyQuaternion(inverse)
+          .divideScalar(legLength)
+          .toArray(),
       };
     });
     if (

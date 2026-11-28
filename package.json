@@ -8,7 +8,8 @@
     "dev:webpack": "rm -rf .next/dev && next dev --webpack",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "test:skeletal-animation": "node scripts/test-skeletal-animation.mjs"
   },
   "dependencies": {
     "@chenglou/pretext": "^0.0.8",

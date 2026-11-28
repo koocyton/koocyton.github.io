@@ -179,7 +179,9 @@ export default function SkeletalAnimationApp() {
     if (playing || !selectedBone) return;
     const bone = info?.bones.find((b) => b.id === selectedBone);
     const key = settings.keys.find(
-      (k) => k.bone === bone?.name && Math.abs(k.time - time) < 1 / (settings.fps * 2),
+      (k) =>
+        k.bone === bone?.name &&
+        Math.abs(k.time - time) < 1 / (settings.fps * 2),
     );
     setRotation(key?.rotation ?? [0, 0, 0]);
   }, [time, playing, selectedBone, info, settings.keys, settings.fps]);
@@ -315,7 +317,10 @@ export default function SkeletalAnimationApp() {
     setRotation(next);
     const bone = info?.bones.find((b) => b.id === selectedBone);
     if (!bone) return;
-    const at = Math.min(duration, Math.round(time * settings.fps) / settings.fps);
+    const at = Math.min(
+      duration,
+      Math.round(time * settings.fps) / settings.fps,
+    );
     const key: PoseKey = {
       id: `${bone.name}@${at.toFixed(3)}`,
       bone: bone.name,
@@ -406,6 +411,7 @@ export default function SkeletalAnimationApp() {
                 version: 2,
                 model: `${exportName}.glb`,
                 coordinateSystem: "glTF",
+                boneMap: settings.mapping,
                 clips: all,
               },
               null,
@@ -1502,6 +1508,33 @@ export default function SkeletalAnimationApp() {
                   GLB，可选批量制作并打包收藏动作。循环类型、根位移和建议事件写入
                   GLB 的 animation.extras.motionLab，并可单独下载
                   JSON。收藏仅保存在当前页面，刷新前请导出。武器、杯子、椅子等道具需在游戏中独立挂接，动画不包含道具。
+                </p>
+              </div>
+            </article>
+            <article>
+              <Icon name="file" />
+              <div>
+                <h3>动作来源与游戏接入</h3>
+                <p>
+                  预设使用{" "}
+                  <a
+                    href="https://quaternius.itch.io/universal-animation-library"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Quaternius
+                  </a>{" "}
+                  与{" "}
+                  <a
+                    href="https://kaylousberg.itch.io/kaykit-character-animations"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    KayKit
+                  </a>{" "}
+                  免费 CC0
+                  动作。建议循环、单次与保持末帧由游戏状态机应用；根位移轨道为映射的骨盆，元数据包含对应骨骼名称。原始关键帧为
+                  30 FPS，60 FPS 导出使用插值。
                 </p>
               </div>
             </article>

@@ -17,13 +17,7 @@ import {
   type PoseKey,
 } from "./presets";
 
-type Rest = {
-  q: THREE.Quaternion;
-  p: THREE.Vector3;
-  world: THREE.Quaternion;
-  neutral: THREE.Quaternion;
-  motionWorld: THREE.Quaternion;
-};
+type Rest = { q: THREE.Quaternion; p: THREE.Vector3 };
 export type ModelInfo = {
   name: string;
   bones: { id: string; name: string; depth: number }[];
@@ -41,6 +35,10 @@ export type GameMetadata = {
   rootMotion: boolean;
   source?: string;
   sourceClip?: string;
+  license?: string;
+  sourceUrl?: string;
+  mode?: "loop" | "once" | "hold";
+  rootMotionBone?: string;
   events: { name: string; time: number }[];
 };
 export type GameClip = THREE.AnimationClip & { gameMetadata?: GameMetadata };
@@ -153,9 +151,12 @@ export class MotionEngine {
     this.resize();
     let last = performance.now(),
       emitted = 0;
+    let lastPoseTime = Number.NaN;
+    let lastPoseSettings: MotionSettings | null = null;
+    let lastPoseClip: THREE.AnimationClip | null = null;
     const tick = (now: number) => {
       if (this.disposed) return;
-      const dt = Math.max(0, Math.min((now - last) / 1000, 0.05));
+      const dt = Math.max(0, Math.min((now - last) / 1000, 0.25));
       last = now;
       if (this.playing) {
         this.time += dt * (this.settings?.speed ?? 1);
@@ -167,7 +168,16 @@ export class MotionEngine {
           }
         }
       }
-      this.evaluate(this.time);
+      if (
+        this.time !== lastPoseTime ||
+        this.settings !== lastPoseSettings ||
+        this.activeClip !== lastPoseClip
+      ) {
+        this.evaluate(this.time);
+        lastPoseTime = this.time;
+        lastPoseSettings = this.settings;
+        lastPoseClip = this.activeClip;
+      }
       if (this.selected) {
         const b = this.bones.find((b) => b.uuid === this.selected);
         if (b) b.getWorldPosition(this.selection.position);
@@ -315,31 +325,8 @@ export class MotionEngine {
       -center.z * scale,
     );
     this.wrapper.updateMatrixWorld(true);
-    for (const b of this.bones) {
-      const world = b.getWorldQuaternion(new THREE.Quaternion());
-      const neutral = b.quaternion.clone();
-      const child = b.children.find((c) => (c as THREE.Bone).isBone);
-      if (child) {
-        const direction = child
-          .getWorldPosition(new THREE.Vector3())
-          .sub(b.getWorldPosition(new THREE.Vector3()))
-          .normalize();
-        const correction = new THREE.Quaternion().setFromUnitVectors(
-          direction,
-          new THREE.Vector3(0, -1, 0),
-        );
-        neutral.multiply(
-          world.clone().invert().multiply(correction).multiply(world),
-        );
-      }
-      this.rest.set(b.uuid, {
-        q: b.quaternion.clone(),
-        p: b.position.clone(),
-        world,
-        neutral,
-        motionWorld: world.clone(),
-      });
-    }
+    for (const b of this.bones)
+      this.rest.set(b.uuid, { q: b.quaternion.clone(), p: b.position.clone() });
     const mapping = autoMap(this.bones.map((b) => b.name));
     const left = this.bones.find((b) => b.name === mapping.leftUpperLeg);
     const right = this.bones.find((b) => b.name === mapping.rightUpperLeg);
@@ -596,12 +583,30 @@ export class MotionEngine {
       loop: this.activeClip
         ? (previous?.loop ?? this.loop)
         : preset?.mode === "loop",
+      mode: this.activeClip
+        ? (previous?.mode ?? (this.loop ? "loop" : "once"))
+        : preset?.mode,
+      rootMotionBone: this.activeClip
+        ? previous?.rootMotionBone
+        : this.settings.mapping.hips,
+      license: this.activeClip ? previous?.license : "CC0-1.0",
+      sourceUrl: this.activeClip
+        ? previous?.sourceUrl
+        : preset?.pack === "kaykit"
+          ? "https://kaylousberg.itch.io/kaykit-character-animations"
+          : preset?.pack === "ual2"
+            ? "https://quaternius.itch.io/universal-animation-library-2"
+            : "https://quaternius.itch.io/universal-animation-library",
       endBehavior: this.activeClip
         ? (previous?.endBehavior ?? "hold")
         : preset?.mode === "loop"
           ? "repeat"
-          : "hold",
-      rootMotion: this.settings.rootMotion,
+          : preset?.mode === "hold"
+            ? "hold"
+            : "transition",
+      rootMotion: this.activeClip
+        ? (previous?.rootMotion ?? this.settings.rootMotion)
+        : this.settings.rootMotion,
       source: this.activeClip
         ? (previous?.source ?? "Imported")
         : preset?.source,
@@ -613,7 +618,10 @@ export class MotionEngine {
             name: e.name,
             time: (this.settings!.eventPhase ?? e.at) * clip.duration,
           }))
-        : (previous?.events ?? []),
+        : (previous?.events ?? []).map((event) => ({
+            ...event,
+            time: (event.time * clip.duration) / this.activeClip!.duration,
+          })),
     };
     return clip;
   }
@@ -657,7 +665,12 @@ export class MotionEngine {
         name: clip.name,
         index: i,
       }));
-      copy.userData.motionLab = { version: 2, clips: metadata };
+      copy.userData.motionLab = {
+        version: 2,
+        coordinateSystem: "glTF",
+        boneMap: this.settings?.mapping,
+        clips: metadata,
+      };
       const exporter = new GLTFExporter().register((writer) => ({
         afterParse: () => {
           const json = (

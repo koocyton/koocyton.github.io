@@ -153,6 +153,23 @@ export class HumanoidRetargeter {
     if (!settings.rootMotion) {
       travel.y = 0;
     } else travel.set(0, 0, 0);
+    const effectorPosition = (targetRole: string, index: number) => {
+      const sourceRole = mirror ? oppositeRole(targetRole) : targetRole;
+      const sourceRest = data.rig.joints.find(
+        (j) => j.role === sourceRole,
+      )?.position;
+      const rest = sourceRest
+        ? new T.Vector3().fromArray(sourceRest)
+        : new T.Vector3();
+      if (mirror) rest.x *= -1;
+      const targetRest = this.byRole.get(targetRole)?.position ?? this.hipBind;
+      return sampleVector(index)
+        .sub(rest)
+        .sub(travel)
+        .multiplyScalar(this.length * settings.strength)
+        .applyQuaternion(this.frame)
+        .add(targetRest);
+    };
     const hip = this.byRole.get("hips");
     if (hip) {
       const displacement = sampleVector(0)
@@ -195,11 +212,7 @@ export class HumanoidRetargeter {
       if (joint.role.endsWith("Foot")) {
         const sourceLeft = role.startsWith("left");
         const index = sourceLeft ? 1 : 2;
-        const position = sampleVector(index)
-          .sub(travel)
-          .multiplyScalar(this.length)
-          .applyQuaternion(this.frame)
-          .add(this.hipBind);
+        const position = effectorPosition(joint.role, index);
         desiredFeet.set(joint.role, { position, rotation: desired });
       }
     }
@@ -215,11 +228,7 @@ export class HumanoidRetargeter {
           (mirror ? (side === "left" ? "right" : "left") : side) === "left"
             ? 3
             : 4;
-        const pole = sampleVector(kneeIndex)
-          .sub(travel)
-          .multiplyScalar(this.length)
-          .applyQuaternion(this.frame)
-          .add(this.hipBind);
+        const pole = effectorPosition(side + "LowerLeg", kneeIndex);
         solveTwoBoneIK(a.bone, b.bone, c.bone, end.position, pole);
         const parentQ =
           c.bone.parent?.getWorldQuaternion(new T.Quaternion()) ??

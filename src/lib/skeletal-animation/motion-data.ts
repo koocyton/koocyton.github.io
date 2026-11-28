@@ -2,6 +2,7 @@ import * as T from "three";
 import manifest from "../../../public/skeletal-animation/motions/library.json";
 export type SourceJoint = {
   role: string;
+  position: number[];
   child: string | null;
   rest: number[];
   direction: number[] | null;

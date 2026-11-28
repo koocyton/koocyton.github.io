@@ -49,6 +49,7 @@ export function semanticRole(name: string): string | undefined {
     root: "root",
   };
   if (mid[n]) return mid[n];
+  if (n.startsWith("c") && mid[n.slice(1)]) return mid[n.slice(1)];
   const side =
     n.startsWith("left") || n.endsWith("left")
       ? "left"
