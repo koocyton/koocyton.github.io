@@ -151,7 +151,7 @@ export default function AiSkeletalAnimationApp() {
       setSelectedRefs(plan.references); setPhase(`正在读取并发送 ${plan.references.length} 个参考动作的关键帧…`);
       const refs = await referenceData(e, plan.references, controller.signal);
       const generationHistory: ChatMessage[] = [...history, { role: "assistant", content: plan.message }];
-      controller.signal.throwIfAborted(); setPhase("AI 正在制作新动画，可能需要 1–3 分钟…");
+      controller.signal.throwIfAborted(); setPhase(`正在发送 ${refs.length} 个参考动作的骨架、位移和旋转数据，AI 正在制作新动画…`);
       const output = await generateMotion({ ...settings }, generationHistory, rig, refs, current?.data ?? null, controller.signal);
       controller.signal.throwIfAborted();
       const validate = (value: unknown) => validateAnimation(value, info.bones.map((b) => b.name), rig.rootLocalHeight, e.settings?.mapping.hips, rig.rootRestPosition);

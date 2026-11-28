@@ -5,6 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import ts from "typescript";
 import * as T from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { createMotionProxy } from "./ai-motion-proxy.mjs";
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "ai-motion-tests-"));
 const modules = ["skeletal-animation/rig", "skeletal-animation/calibration", "skeletal-animation/presets", "skeletal-animation/motion-data", "skeletal-animation/retarget", "skeletal-animation/demo", "skeletal-animation/engine", "ai-skeletal-animation/motion", "ai-skeletal-animation/api"];
@@ -21,7 +22,7 @@ try {
     fs.writeFileSync(path.join(temporary, name + ".mjs"), code);
   }
   const load = (name) => import(pathToFileURL(path.join(temporary, name + ".mjs")));
-  const { validateAnimation, animationClip, referenceData, rigContext } = await load("ai-skeletal-animation/motion");
+  const { MOTION_DATA_CONTRACT, validateAnimation, animationClip, referenceData, rigContext } = await load("ai-skeletal-animation/motion");
   const { completionsUrl, modelsUrl, isDeepSeek, listModels, planMotion, generateMotion } = await load("ai-skeletal-animation/api");
   const { MotionEngine } = await load("skeletal-animation/engine");
   const { createDemo } = await load("skeletal-animation/demo");
@@ -86,6 +87,40 @@ try {
   assert.notDeepEqual(references[0].tracks, references[1].tracks);
   assert.equal(e.activeClip, e.originalClips[0]); assert.equal(e.settings, base); assert.equal(e.time, .35); assert.equal(e.playing, false); assert.equal(e.loop, false);
   const rig = rigContext(e), boneNames = rig.bones.map((b) => b.name);
+  assert.equal(rig.units, "model-native; seconds; absolute local xyzw quaternions");
+  assert.equal(rig.bones.find((b) => b.name === "LeftLowerLeg").lengthToParentModel, .43);
+  assert.equal(rig.bones.find((b) => b.name === "LeftUpperLeg").boneLengthModel, .43);
+  assert.equal(rig.bones.find((b) => b.name === "Chest").boneLengthModel, null, "branched bones must describe each segment, not invent one length");
+  assert.equal(rig.bones.find((b) => b.name === "LeftFoot").boneLengthModel, null, "terminal bone length is unknown");
+  assert(rig.restNodes.some((node) => node.name === e.model.name));
+  const head = e.bones.find((b) => b.name === "Head"), currentHead = { p: head.position.clone(), q: head.quaternion.clone() };
+  head.position.set(2, 3, 4); head.quaternion.setFromAxisAngle(new T.Vector3(1,0,0), 1);
+  const previewScale = e.wrapper.scale.clone(); e.wrapper.scale.setScalar(17);
+  const posedRig = rigContext(e);
+  assert.deepEqual(posedRig.bones, rig.bones, "playing pose and preview scale must not alter default geometry");
+  assert.deepEqual(posedRig.restNodes, rig.restNodes); assert.equal(posedRig.rootLocalHeight, rig.rootLocalHeight);
+  head.position.copy(currentHead.p); head.quaternion.copy(currentHead.q); e.wrapper.scale.copy(previewScale);
+  const rootRest = e.objectRest.get(e.model), savedRootScale = rootRest.s.clone();
+  rootRest.s.set(2,3,4);
+  const scaledRig = rigContext(e);
+  assert.equal(scaledRig.bones.find((b) => b.name === "LeftLowerLeg").lengthToParentModel, 1.29, "model-space lengths must include non-bone ancestor scale");
+  rootRest.s.copy(savedRootScale);
+  const headRest = e.objectRest.get(head), savedHeadPosition = headRest.p.clone(); headRest.p.x = .0000001;
+  assert.equal(rigContext(e).bones.find((b) => b.name === "Head").position[0], .0000001, "small local units must not round to zero");
+  headRest.p.copy(savedHeadPosition);
+  const movingReferences = await referenceData(e, ["idle", "sprint"], new AbortController().signal);
+  const sprint = movingReferences[1];
+  assert.equal(sprint.frameCount, sprint.times.length); assert.equal(sprint.sampling.bakedFPS, 30);
+  assert.equal(sprint.times[0], 0); assert.equal(sprint.times.at(-1), sprint.duration);
+  assert(sprint.tracks.every((track) => track.positions.length === sprint.times.length * 3));
+  assert.deepEqual(sprint.rootPositions, sprint.tracks.find((track) => track.bone === base.mapping.hips).positions);
+  assert.equal(sprint.rootMotion.enabled, true); assert.equal(sprint.rootMotion.space, "root-parent-local");
+  assert.deepEqual(sprint.rootMotion.displacements.slice(0,3), [0,0,0]);
+  assert(Math.hypot(sprint.rootMotion.netDisplacement[0], sprint.rootMotion.netDisplacement[2]) > .01, "references must retain authored horizontal travel instead of stripping it into in-place motion");
+  let pathLength = 0;
+  for (let i = 3; i < sprint.rootPositions.length; i += 3) pathLength += new T.Vector3().fromArray(sprint.rootPositions, i).distanceTo(new T.Vector3().fromArray(sprint.rootPositions, i - 3));
+  assert(Math.abs(pathLength - sprint.rootMotion.pathLength) < 1e-5);
+  assert.equal(e.settings, base); assert.equal(e.settings.rootMotion, false, "reference baking must restore the user's original movement setting");
   const value = { name: "AI Nod", duration: 1, loop: false, times: [0, .5, 1], tracks: [{ bone: "Head", rotations: [0,0,0,2,.2,0,0,1.99,0,0,0,-1] }], rootPositions: [] };
   const validated = validateAnimation(value, boneNames, 2, "Hips");
   assert.equal(validated.tracks[0].rotations[3], 1);
@@ -148,6 +183,9 @@ try {
   assert.deepEqual(plan.references, ["idle", "walk"]);
   assert.equal(validateAnimation(generated, boneNames, 2, "Hips").name, "AI Nod");
   const sent = JSON.parse(calls[1].messages.at(-1).content);
+  assert.deepEqual(sent.motionDataContract, MOTION_DATA_CONTRACT);
+  assert(sent.motionDataContract.coordinates.rotation.includes("[x,y,z,w]"));
+  assert(sent.motionDataContract.referenceAnimations.tracks.includes("positions[3*i..3*i+2]"));
   assert(sent.referenceAnimations[1].tracks.length === 17);
   assert(sent.targetRig.bones.length === 17); assert.equal(sent.currentAnimation, null);
   const deepseekConfig = { baseUrl: "https://api.deepseek.com", apiKey: "deepseek-test-key", model: "deepseek-flash" };
@@ -189,7 +227,9 @@ try {
   globalThis.fetch = async (_url, init) => {
     const body = JSON.parse(init.body), payload = JSON.parse(body.messages.at(-1).content);
     assert.deepEqual(payload.referenceAnimations.map((reference) => reference.id), approximateIds, "all selected references must be uploaded, including references beyond the previous three-item limit");
-    assert(payload.referenceAnimations.every((reference) => reference.tracks.every((track) => track.rotations.length === reference.times.length * 4)));
+    assert(payload.referenceAnimations.every((reference) => reference.tracks.every((track) => track.rotations.length === reference.times.length * 4 && track.positions.length === reference.times.length * 3)));
+    assert.equal(payload.motionDataContract.format, "motion-lab-ai-animation");
+    assert(payload.targetRig.bones.every((bone) => Array.isArray(bone.childSegmentsModel)));
     assert(body.messages.some((message) => message.role === "assistant" && message.content === approximateMessage));
     assert(body.messages.some((message) => message.content.includes("不要直接对全部四元数求平均")));
     return Response.json({ choices: [{ message: { content: JSON.stringify(value) } }] });
@@ -245,6 +285,17 @@ try {
   const json = JSON.parse(new TextDecoder().decode(new Uint8Array(glb, 20, view.getUint32(12, true))).trim());
   assert.equal(json.animations.length, 2); assert.equal(json.animations[0].name, "Original"); assert.equal(json.animations[1].name, "AI Nod");
   assert.equal(json.animations[1].extras.motionLab.source, "AI Motion Lab"); assert(json.skins.length);
+  const movingData = validateAnimation({ ...value, name: "AI Move", rootPositions: [0,1.02,0, .5,1.02,0, 1,1.02,0] }, boneNames, 2, "Hips");
+  const movingClip = animationClip(movingData, "Hips");
+  const combined = await e.export([clip, movingClip], true);
+  const parsed = await new GLTFLoader().parseAsync(combined, "");
+  assert.deepEqual(parsed.animations.map((c) => c.name), ["Original", "AI Nod", "AI Move"]);
+  const parsedMove = parsed.animations[2], hipsTrack = parsedMove.tracks.find((track) => track.name === "Hips.position");
+  assert(hipsTrack); assert.equal(hipsTrack.values.at(-3), 1);
+  const mixer = new T.AnimationMixer(parsed.scene); mixer.clipAction(parsedMove).play(); mixer.setTime(.5);
+  assert(Math.abs(parsed.scene.getObjectByName("Hips").position.x - .5) < 1e-6, "new root movement must remain playable after being appended to and reimported from GLB");
+  assert(parsed.scene.getObjectByName("Head").quaternion.x > .09);
+  mixer.stopAllAction(); mixer.uncacheRoot(parsed.scene);
   // Actual HTTP proxy, with a fake upstream. Covers CORS preflight and token auth.
   assert.throws(() => createMotionProxy({ apiKey: "server-secret", accessToken: "" }), /MOTION_PROXY_TOKEN/);
   let upstreamCall;
@@ -272,7 +323,7 @@ try {
   assert.equal((await fetch(modelUrl, { method: "POST", headers: { Authorization: "Bearer proxy-token" } })).status, 405);
   assert.equal((await fetch(modelUrl + "/other", { headers: { Authorization: "Bearer proxy-token" } })).status, 404);
   assert.equal((await post("proxy-token", " ".repeat(2 * 1024 * 1024 + 1))).status, 413);
-  console.log("PASS: timeline rounding/padding/dense resampling, correction context, DeepSeek/OpenAI protocols, model catalog, real retargeted references, animation playback/GLB export and proxy CORS/auth/body limits.");
+  console.log("PASS: core-data protocol, rest geometry/ancestor scales, authored root trajectories, position/quaternion sampling, GLB append/reimport playback, timeline correction, provider protocols and proxy checks.");
 } finally {
   globalThis.fetch = originalFetch;
   if (proxy) { proxy.closeAllConnections(); await new Promise((resolve) => proxy.close(resolve)); }

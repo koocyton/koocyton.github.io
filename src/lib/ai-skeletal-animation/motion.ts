@@ -79,7 +79,7 @@ export function rigContext(engine: MotionEngine) {
     height: engine.modelHeight,
     units: "model-native; seconds; absolute local xyzw quaternions",
     rootLocalHeight: engine.modelHeight / Math.max(0.000001, Math.min(...parentScale)),
-    rootRestPosition: root ? engine.rest.get(root.uuid)!.p.toArray() : [0, 0, 0],
+    rootRestPosition: root ? [...transforms.get(root)!.position] : [0, 0, 0],
     rootBone: engine.settings?.mapping.hips ?? null,
     mapping: engine.settings?.mapping,
     restNodes: nodes.map((node) => {
