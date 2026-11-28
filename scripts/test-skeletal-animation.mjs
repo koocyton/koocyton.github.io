@@ -259,6 +259,48 @@ try {
     ankle.getWorldPosition(new T.Vector3()).distanceTo(floor) < 1e-4,
     "Foot adaptation must preserve the target bind-pose floor",
   );
+  // A chest aimed at a shoulder used to roll the torso sideways on grounded poses.
+  const torsoLean = (id, phase) => {
+    resetTarget();
+    retarget.apply(data.get(PRESETS.find((p) => p.id === id).asset), phase, {
+      preset: id,
+      mirror: false,
+      strength: 1,
+      footIK: true,
+      rootMotion: false,
+    });
+    const inverse = frame.clone().invert();
+    const headBone = bones.find((b) => b.name === "Head");
+    const hipBone = bones.find((b) => b.name === "Hips");
+    const column = headBone
+      .getWorldPosition(new T.Vector3())
+      .sub(hipBone.getWorldPosition(new T.Vector3()))
+      .applyQuaternion(inverse);
+    const roll = new T.Vector3(1, 0, 0)
+      .applyQuaternion(hipBone.getWorldQuaternion(new T.Quaternion()))
+      .applyQuaternion(inverse).y;
+    return { column, roll };
+  };
+  for (const id of [
+    "idle",
+    "sit-floor",
+    "sit-floor-idle",
+    "sit-chair",
+    "sit-chair-idle",
+    "lie",
+  ])
+    for (const phase of [0, 0.5, 1]) {
+      const v = torsoLean(id, phase);
+      assert(
+        Math.abs(v.column.x) < Math.max(0.0015, v.column.length() * 0.2),
+        `${id} at ${phase} leans sideways (${v.column.x.toFixed(3)}, ${v.column.y.toFixed(3)}, ${v.column.z.toFixed(3)})`,
+      );
+      if (!id.startsWith("lie"))
+        assert(
+          Math.abs(v.roll) < 0.2,
+          `${id} at ${phase} rolls the pelvis (${v.roll.toFixed(3)})`,
+        );
+    }
   // IK must reach a valid target and preserve the limb's lengths.
   const root = new T.Group(),
     a = new T.Bone(),

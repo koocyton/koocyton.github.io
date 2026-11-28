@@ -111,7 +111,22 @@ for (const item of CATALOG) {
     const joints = mapped.map(({ role, bone }) => {
       let childRole = NEXT_JOINT[role];
       if (role === "spine" && !get(childRole)) childRole = "chest";
+      if (role === "chest" && !get(childRole)) childRole = "head";
       let child = get(childRole);
+      if (!child && ["hips", "spine", "upperSpine", "chest", "neck"].includes(role)) {
+        const upward = bone.children.filter((c) => c.isBone);
+        child = upward.sort(
+          (a, b) =>
+            b
+              .getWorldPosition(new T.Vector3())
+              .sub(bone.getWorldPosition(new T.Vector3()))
+              .applyQuaternion(inverse).y -
+            a
+              .getWorldPosition(new T.Vector3())
+              .sub(bone.getWorldPosition(new T.Vector3()))
+              .applyQuaternion(inverse).y,
+        )[0];
+      }
       if (!child) child = bone.children.find((c) => c.isBone);
       const dir = child
         ? child

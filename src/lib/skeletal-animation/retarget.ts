@@ -147,9 +147,12 @@ export class HumanoidRetargeter {
       ? new T.Vector3().fromArray(source.direction)
       : null;
     if (direction && mirror) direction.x *= -1;
-    // Align limb direction for T/A/down-arm bind poses. End effectors retain their
-    // own bind-frame twist; the source's animated delta supplies the motion.
+    // Align arms and legs for T-pose, A-pose and down-arm binds. Torso bones keep
+    // the target's own up axis: a chest whose recorded child is a shoulder would
+    // otherwise roll the whole upper body sideways. End effectors keep their twist.
+    const limb = /^(left|right)(Upper|Lower)(Arm|Leg)$/.test(joint.role);
     if (
+      limb &&
       joint.direction &&
       direction &&
       joint.direction.lengthSq() > 0.5 &&
