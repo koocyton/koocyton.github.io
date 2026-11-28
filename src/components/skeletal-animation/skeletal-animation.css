@@ -2048,3 +2048,199 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* Game library: searchable authored clips and a batch workflow. */
+.sa-filters {
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-bottom: 10px;
+}
+.sa-filters button {
+  padding: 4px 9px;
+}
+.sa-motion-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 17px 10px;
+  border: 1px solid #3f4c3c;
+  background: #151e16;
+  border-radius: 6px;
+  padding: 8px 10px;
+  color: #94a88b;
+}
+.sa-motion-search input {
+  border: 0;
+  background: none;
+  outline: none;
+  color: #d8e5ce;
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+}
+.sa-batch-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: #c1d9ad;
+  background: #31412a;
+  border: 1px solid #506740 !important;
+  border-radius: 6px;
+  margin: 0 17px 15px;
+  padding: 8px;
+  font-size: 13px !important;
+}
+.sa-batch-button:hover {
+  background: #405534;
+}
+.sa-source-label {
+  display: block;
+  font:
+    10px/1.4 ui-monospace,
+    monospace;
+  letter-spacing: 0.2px;
+  color: #8ea77c;
+  margin-top: 4px;
+}
+.sa-preset {
+  min-height: 182px;
+}
+.sa-preset-caption {
+  min-height: 80px;
+}
+.sa-preset-caption strong {
+  font-size: 13px;
+  line-height: 1.6;
+}
+.sa-preset-caption small {
+  font-size: 10px;
+  gap: 4px;
+  overflow: hidden;
+}
+.sa-preset-caption small > span {
+  flex-shrink: 0;
+}
+.sa-preset-caption small {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sa-pose > span {
+  font-size: 11px;
+}
+.sa-motion-credit {
+  font-size: 13px;
+  color: #b3cf9c;
+  border: 1px solid #425637;
+  background: #25331e;
+  padding: 8px 10px;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+}
+.sa-motion-credit small {
+  display: block;
+  color: #859f76;
+  font:
+    11px ui-monospace,
+    monospace;
+  margin-top: 4px;
+}
+.sa-game-settings > .sa-small-copy {
+  margin-top: 8px !important;
+}
+.sa-fps-label {
+  display: block;
+  margin: 18px 0;
+  font-size: 13px;
+  color: #bacbb0;
+}
+.sa-fps-label select {
+  margin-top: 7px;
+}
+.sa-game-settings .sa-range {
+  margin-top: 19px;
+}
+.sa-event-marker {
+  position: absolute;
+  top: 13px;
+  bottom: 1px;
+  z-index: 6;
+  border-left: 1px dashed #f6cb80 !important;
+  background: transparent;
+  color: #f5ce8d;
+  padding: 4px;
+  font-size: 10px !important;
+  transform: translateX(-1px);
+  display: flex;
+  align-items: flex-start;
+  pointer-events: auto;
+}
+.sa-event-marker:hover {
+  background: #ffd88722;
+}
+.sa-batch-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 15px;
+}
+.sa-batch-list {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  max-height: 45vh;
+  overflow-y: auto;
+}
+.sa-batch-list label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px;
+  border: 1px solid #3b4d32;
+  border-radius: 5px;
+  font-size: 13px;
+  color: #cedfc0;
+  cursor: pointer;
+}
+.sa-batch-list input {
+  accent-color: var(--sa-lime);
+}
+.sa-batch-list small {
+  display: block;
+  font-size: 10px;
+  color: #8ea27e;
+  margin-top: 4px;
+}
+.sa-batch-progress {
+  font-size: 14px;
+  color: var(--sa-lime);
+  margin-top: 15px;
+}
+@media (max-width: 600px) {
+  .sa-preset {
+    min-height: 172px;
+  }
+  .sa-preset-caption {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  .sa-preset-caption strong {
+    font-size: 12px;
+  }
+  .sa-preset-caption small {
+    font-size: 9px;
+  }
+  .sa-preset-list {
+    max-height: 520px;
+  }
+  .sa-batch-list {
+    grid-template-columns: 1fr;
+  }
+  .sa-motion-search {
+    margin-left: 15px;
+    margin-right: 15px;
+  }
+  .sa-batch-button {
+    margin-left: 15px;
+    margin-right: 15px;
+  }
+}

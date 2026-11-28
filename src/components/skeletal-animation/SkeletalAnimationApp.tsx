@@ -4,6 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   PRESETS,
+  CATEGORY_NAMES,
+  MODE_NAMES,
+  EVENT_NAMES,
   ROLES,
   type Mapping,
   type MotionSettings,
@@ -11,6 +14,7 @@ import {
   type PresetId,
 } from "@/lib/skeletal-animation/presets";
 import type {
+  GameClip,
   ModelInfo,
   MotionEngine,
   SavedClip,
@@ -21,12 +25,15 @@ import "./skeletal-animation.css";
 type Notice = { message: string; error?: boolean };
 const DEFAULT: MotionSettings = {
   preset: "idle",
-  duration: 4,
+  duration: PRESETS.find((p) => p.id === "idle")!.duration,
   strength: 1,
   speed: 1,
   mirror: false,
   mapping: {},
   keys: [],
+  rootMotion: false,
+  footIK: true,
+  fps: 30,
 };
 function Range({
   label,
@@ -97,11 +104,19 @@ export default function SkeletalAnimationApp() {
     [dragging, setDragging] = useState(false),
     [notice, setNotice] = useState<Notice | null>(null);
   const [boneQuery, setBoneQuery] = useState("");
+  const [motionQuery, setMotionQuery] = useState("");
+  const [presetLoading, setPresetLoading] = useState("");
+  const [batchOpen, setBatchOpen] = useState(false),
+    [batchIds, setBatchIds] = useState<string[]>([]),
+    [batchProgress, setBatchProgress] = useState("");
+  const batchCancel = useRef(false);
+
   const duration = activeClip
     ? (engine.current?.duration ?? settings.duration)
     : settings.duration;
   const preset = PRESETS.find((p) => p.id === settings.preset)!;
-  const canAnimate = Boolean(info?.bones.length);
+  const canAnimate =
+    Boolean(info?.bones.length) && ready && !presetLoading && !batchProgress;
   const mapped = Object.keys(settings.mapping).length;
   const notify = useCallback(
     (message: string, error = false) => setNotice({ message, error }),
@@ -116,6 +131,7 @@ export default function SkeletalAnimationApp() {
     setRotation([0, 0, 0]);
     setTime(0);
     setPlaying(true);
+    setLoop(true);
     setShowSkeleton(false);
     setWire(false);
     setExportName(
@@ -127,7 +143,7 @@ export default function SkeletalAnimationApp() {
   useEffect(() => {
     let cancelled = false;
     import("@/lib/skeletal-animation/engine")
-      .then(({ MotionEngine }) => {
+      .then(async ({ MotionEngine }) => {
         if (cancelled || !viewport.current) return;
         try {
           const e = new MotionEngine(viewport.current);
@@ -136,11 +152,16 @@ export default function SkeletalAnimationApp() {
             setTime(t);
             setPlaying(p);
           };
-          adopt(e.demo());
+          const data = e.demo();
+          await e.preparePreset("idle");
+          if (cancelled) return;
+          adopt(data);
           setReady(true);
-        } catch {
+        } catch (error) {
           setFatal(
-            "三维视窗未能启动。请启用浏览器硬件加速，并使用支持 WebGL 2 的浏览器。",
+            error instanceof Error
+              ? error.message
+              : "三维视窗未能启动，请检查 WebGL 2 支持或刷新重试。",
           );
         }
       })
@@ -158,10 +179,10 @@ export default function SkeletalAnimationApp() {
     if (playing || !selectedBone) return;
     const bone = info?.bones.find((b) => b.id === selectedBone);
     const key = settings.keys.find(
-      (k) => k.bone === bone?.name && Math.abs(k.time - time) < 1 / 60,
+      (k) => k.bone === bone?.name && Math.abs(k.time - time) < 1 / (settings.fps * 2),
     );
     setRotation(key?.rotation ?? [0, 0, 0]);
-  }, [time, playing, selectedBone, info, settings.keys]);
+  }, [time, playing, selectedBone, info, settings.keys, settings.fps]);
   useEffect(() => {
     if (notice) {
       const id = setTimeout(() => setNotice(null), notice.error ? 9000 : 4000);
@@ -211,18 +232,36 @@ export default function SkeletalAnimationApp() {
   };
   const update = (patch: Partial<MotionSettings>) =>
     setSettings((s) => ({ ...s, ...patch }));
-  const choosePreset = (id: PresetId) => {
+  const choosePreset = async (id: PresetId) => {
     const p = PRESETS.find((p) => p.id === id)!;
-    engine.current?.useClip(null);
-    setActiveClip("");
-    setSettings((s) => ({ ...s, preset: id, duration: p.duration, keys: [] }));
-    setRotation([0, 0, 0]);
-    setTime(0);
-    if (engine.current) {
-      engine.current.time = 0;
-      engine.current.playing = true;
+    const e = engine.current;
+    if (!e) return;
+    setPresetLoading(p.name);
+    try {
+      await e.preparePreset(id);
+      e.useClip(null);
+      e.time = 0;
+      e.playing = true;
+      e.loop = p.mode === "loop";
+      setActiveClip("");
+      setSettings((s) => ({
+        ...s,
+        preset: id,
+        duration: p.duration,
+        speed: 1,
+        strength: 1,
+        keys: [],
+        eventPhase: undefined,
+      }));
+      setLoop(e.loop);
+      setRotation([0, 0, 0]);
+      setTime(0);
+      setPlaying(true);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "动作加载失败", true);
+    } finally {
+      setPresetLoading("");
     }
-    setPlaying(true);
   };
   const chooseClip = (id: string) => {
     const e = engine.current;
@@ -232,6 +271,7 @@ export default function SkeletalAnimationApp() {
     );
     if (!clip) return;
     e.useClip(clip);
+    setLoop(e.loop);
     setActiveClip(id);
     update({ keys: [] });
     setRotation([0, 0, 0]);
@@ -255,7 +295,9 @@ export default function SkeletalAnimationApp() {
   };
   const saveClip = () => {
     try {
-      const clip = engine.current!.bake(`${preset.en}_${saved.length + 1}`);
+      const clip = engine.current!.bake(
+        `${activeClip ? activeName : preset.en}_${saved.length + 1}`,
+      );
       setSaved((s) => [...s, { id: clip.uuid, name: clip.name, clip }]);
       notify("动作已加入收藏。可以继续制作其他动作，再一起导出。");
     } catch (error) {
@@ -273,7 +315,7 @@ export default function SkeletalAnimationApp() {
     setRotation(next);
     const bone = info?.bones.find((b) => b.id === selectedBone);
     if (!bone) return;
-    const at = Math.min(duration, Math.round(time * 30) / 30);
+    const at = Math.min(duration, Math.round(time * settings.fps) / settings.fps);
     const key: PoseKey = {
       id: `${bone.name}@${at.toFixed(3)}`,
       bone: bone.name,
@@ -285,6 +327,102 @@ export default function SkeletalAnimationApp() {
       keys: [...s.keys.filter((k) => k.id !== key.id), key],
     }));
     seek(at);
+  };
+  const batchSave = async () => {
+    const e = engine.current;
+    if (!e) return;
+    batchCancel.current = false;
+    const previous = { time: e.time, playing: e.playing, clip: e.activeClip };
+    const made: SavedClip[] = [];
+    e.playing = false;
+    try {
+      for (let i = 0; i < batchIds.length; i++) {
+        if (batchCancel.current) break;
+        const p = PRESETS.find((p) => p.id === batchIds[i])!;
+        setBatchProgress(`${i + 1} / ${batchIds.length} · ${p.name}`);
+        await e.preparePreset(p.id);
+        e.useClip(null);
+        e.configure({
+          ...settings,
+          preset: p.id,
+          duration: p.duration,
+          speed: 1,
+          strength: 1,
+          keys: [],
+          eventPhase: undefined,
+        });
+        const clip = e.bake(p.en);
+        made.push({ id: clip.uuid, name: p.name, clip });
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => resolve()),
+        );
+      }
+      setSaved((list) => [...list, ...made]);
+      setTab("saved");
+      setBatchOpen(false);
+      notify(`已制作 ${made.length} 个游戏动作，可一起导出。`);
+    } catch (error) {
+      if (made.length) setSaved((list) => [...list, ...made]);
+      notify(error instanceof Error ? error.message : "批量制作失败", true);
+    } finally {
+      e.useClip(previous.clip);
+      e.configure(settings);
+      e.time = previous.time;
+      e.playing = previous.playing;
+      setTime(previous.time);
+      setPlaying(previous.playing);
+      setBatchProgress("");
+    }
+  };
+  const downloadConfiguration = () => {
+    try {
+      const e = engine.current!;
+      const current = e.bake(
+        activeClip ? "Edited_animation" : preset.en,
+      ) as GameClip;
+      const clips =
+        exportMode === "all"
+          ? [...saved.map((s) => s.clip), current]
+          : [current];
+      const names = new Set<string>();
+      const all = [...(includeOriginal ? e.originalClips : []), ...clips].map(
+        (c) => {
+          let name = c.name || "Animation",
+            i = 2;
+          while (names.has(name)) name = `${c.name}_${i++}`;
+          names.add(name);
+          return {
+            ...(c as GameClip).gameMetadata,
+            name,
+            duration: c.duration,
+          };
+        },
+      );
+      const url = URL.createObjectURL(
+        new Blob(
+          [
+            JSON.stringify(
+              {
+                version: 2,
+                model: `${exportName}.glb`,
+                coordinateSystem: "glTF",
+                clips: all,
+              },
+              null,
+              2,
+            ),
+          ],
+          { type: "application/json" },
+        ),
+      );
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${exportName || "animation"}.animations.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "配置导出失败", true);
+    }
   };
   const download = async () => {
     const e = engine.current;
@@ -351,7 +489,12 @@ export default function SkeletalAnimationApp() {
           </button>
           <button
             className="sa-button"
-            disabled={!ready || loading}
+            disabled={
+              !ready ||
+              loading ||
+              Boolean(presetLoading) ||
+              Boolean(batchProgress)
+            }
             onClick={() => input.current?.click()}
           >
             <Icon name="upload" />
@@ -378,7 +521,7 @@ export default function SkeletalAnimationApp() {
         <aside className="sa-library">
           <div className="sa-panel-heading">
             <div>
-              <span className="sa-eyebrow">MOTION LIBRARY</span>
+              <span className="sa-eyebrow">GAME MOTION LIBRARY</span>
               <h1>
                 让角色动起来<span className="sa-accent">.</span>
               </h1>
@@ -402,7 +545,7 @@ export default function SkeletalAnimationApp() {
           {tab === "presets" ? (
             <>
               <div className="sa-filters">
-                {["全部", "基础", "移动", "表情"].map((c) => (
+                {CATEGORY_NAMES.map((c) => (
                   <button
                     key={c}
                     className={category === c ? "active" : ""}
@@ -412,9 +555,37 @@ export default function SkeletalAnimationApp() {
                   </button>
                 ))}
               </div>
+              <div className="sa-motion-search">
+                <Icon name="search" size={15} />
+                <input
+                  aria-label="搜索动作"
+                  placeholder="搜索动作、武器、工具…"
+                  value={motionQuery}
+                  onChange={(e) => setMotionQuery(e.target.value)}
+                />
+              </div>
+              <button
+                className="sa-batch-button"
+                disabled={!canAnimate}
+                onClick={() => {
+                  setBatchIds(
+                    PRESETS.filter(
+                      (p) => category === "全部" || p.category === category,
+                    ).map((p) => p.id),
+                  );
+                  setBatchOpen(true);
+                }}
+              >
+                <Icon name="layers" size={15} />
+                批量制作游戏动作
+              </button>
               <div className="sa-preset-list">
                 {PRESETS.filter(
-                  (p) => category === "全部" || p.category === category,
+                  (p) =>
+                    (category === "全部" || p.category === category) &&
+                    `${p.name} ${p.en} ${p.description}`
+                      .toLowerCase()
+                      .includes(motionQuery.toLowerCase()),
                 ).map((p) => {
                   const missing = p.required.filter(
                     (r) => !settings.mapping[r as keyof Mapping],
@@ -423,7 +594,7 @@ export default function SkeletalAnimationApp() {
                     <button
                       key={p.id}
                       className={`sa-preset ${settings.preset === p.id && !activeClip ? "active" : ""}`}
-                      onClick={() => choosePreset(p.id)}
+                      onClick={() => void choosePreset(p.id)}
                       disabled={!canAnimate}
                       title={
                         missing.length
@@ -432,11 +603,12 @@ export default function SkeletalAnimationApp() {
                       }
                     >
                       <div className={`sa-pose sa-pose-${p.id}`}>
-                        <PoseIcon pose={p.id} />
-                        <span>{p.category}</span>
+                        <PoseIcon pose={p.icon} />
+                        <span>{MODE_NAMES[p.mode]}</span>
                       </div>
                       <div className="sa-preset-caption">
                         <strong>{p.name}</strong>
+                        <span className="sa-source-label">{p.source}</span>
                         <small>
                           {p.en}
                           <span>{p.duration.toFixed(1)}s</span>
@@ -496,9 +668,9 @@ export default function SkeletalAnimationApp() {
           <div className="sa-library-footer">
             <Icon name="info" size={16} />
             <p>
-              预设为人形骨骼设计
+              CC0 原始关键帧动作
               <br />
-              <span>自动适配，也能精细调整</span>
+              <span>绑定姿态校正 · 双腿 IK</span>
             </p>
           </div>
         </aside>
@@ -607,12 +779,16 @@ export default function SkeletalAnimationApp() {
                 ? "示例角色 · 随时导入你的 GLB"
                 : "模型仅在此浏览器处理"}
             </div>
-            {(!ready || loading || fatal) && (
+            {(!ready || loading || presetLoading || fatal) && (
               <div className="sa-loading">
                 {!fatal && <span className="sa-spinner" />}
                 <strong>
                   {fatal ||
-                    (loading ? "正在解析模型与骨骼…" : "正在准备三维工作空间…")}
+                    (loading
+                      ? "正在解析模型与骨骼…"
+                      : presetLoading
+                        ? `正在加载 ${presetLoading}…`
+                        : "正在准备三维工作空间…")}
                 </strong>
                 {fatal && (
                   <button
@@ -690,7 +866,7 @@ export default function SkeletalAnimationApp() {
               <div className="sa-track-label">
                 <Icon name="bone" size={15} />
                 <span>骨骼动作</span>
-                <small>30 FPS</small>
+                <small>{settings.fps} FPS</small>
               </div>
               <div className="sa-track">
                 <div className="sa-ruler">
@@ -735,13 +911,29 @@ export default function SkeletalAnimationApp() {
                     }}
                   />
                 ))}
+                {!activeClip &&
+                  preset.events.map((event) => (
+                    <button
+                      className="sa-event-marker"
+                      key={event.name}
+                      style={{
+                        left: `${(settings.eventPhase ?? event.at) * 100}%`,
+                      }}
+                      title={`${EVENT_NAMES[event.name] ?? event.name} · ${((settings.eventPhase ?? event.at) * duration).toFixed(2)}s`}
+                      onClick={() =>
+                        seek((settings.eventPhase ?? event.at) * duration)
+                      }
+                    >
+                      {EVENT_NAMES[event.name] ?? event.name}
+                    </button>
+                  ))}
                 <input
                   className="sa-scrubber"
                   aria-label="动画进度"
                   type="range"
                   min="0"
                   max={duration}
-                  step={1 / 30}
+                  step="any"
                   value={Math.min(time, duration)}
                   onChange={(e) => seek(Number(e.target.value))}
                 />
@@ -785,7 +977,9 @@ export default function SkeletalAnimationApp() {
             <section className="sa-adjust-section">
               <div className="sa-section-caption">
                 当前动作
-                <span className="sa-tag">{activeClip ? "已载入" : "预设"}</span>
+                <span className="sa-tag">
+                  {activeClip ? "已载入" : MODE_NAMES[preset.mode]}
+                </span>
               </div>
               <h3>{activeName}</h3>
               <p>
@@ -814,10 +1008,10 @@ export default function SkeletalAnimationApp() {
                 />
                 {!activeClip && (
                   <Range
-                    label="循环时长"
+                    label="动作时长"
                     value={settings.duration}
                     min={0.5}
-                    max={8}
+                    max={Math.max(12, preset.duration * 2)}
                     step={0.1}
                     suffix=" s"
                     onChange={(v) => {
@@ -844,6 +1038,72 @@ export default function SkeletalAnimationApp() {
               {activeClip && (
                 <small className="sa-muted">
                   幅度与镜像适用于生成预设；原始动作保持原轨道。
+                </small>
+              )}
+            </section>
+            <section className="sa-adjust-section sa-game-settings">
+              <div className="sa-section-caption">
+                游戏适配<span className="sa-tag">{settings.fps} FPS</span>
+              </div>
+              {!activeClip && (
+                <div className="sa-motion-credit">
+                  {preset.source} · CC0 <small>{preset.clip}</small>
+                </div>
+              )}
+              <button
+                className={`sa-toggle-row ${settings.rootMotion ? "active" : ""}`}
+                disabled={Boolean(activeClip)}
+                aria-pressed={settings.rootMotion}
+                onClick={() => update({ rootMotion: !settings.rootMotion })}
+              >
+                <span>保留根位移</span>
+                <i />
+              </button>
+              <p className="sa-small-copy">
+                {settings.rootMotion
+                  ? "保留原始轨迹，交由游戏根运动驱动。"
+                  : "移除水平行进，保留跳跃、下蹲的高度变化。"}
+              </p>
+              <button
+                className={`sa-toggle-row ${settings.footIK ? "active" : ""}`}
+                disabled={Boolean(activeClip)}
+                aria-pressed={settings.footIK}
+                onClick={() => update({ footIK: !settings.footIK })}
+              >
+                <span>双腿 IK 适配</span>
+                <i />
+              </button>
+              <p className="sa-small-copy">
+                按目标腿长调整落脚点，保留原动作膝盖方向。
+              </p>
+              <label className="sa-fps-label">
+                导出采样率
+                <select
+                  aria-label="导出采样率"
+                  value={settings.fps}
+                  onChange={(e) =>
+                    update({ fps: Number(e.target.value) as 30 | 60 })
+                  }
+                >
+                  <option value={30}>30 FPS · 常规游戏</option>
+                  <option value={60}>60 FPS · 高速战斗</option>
+                </select>
+              </label>
+              {!activeClip && preset.events[0] && (
+                <Range
+                  label={`${EVENT_NAMES[preset.events[0].name] ?? "事件"}时刻`}
+                  min={0}
+                  max={1}
+                  value={settings.eventPhase ?? preset.events[0].at}
+                  step={0.01}
+                  suffix=" × 动作时长"
+                  onChange={(eventPhase) => update({ eventPhase })}
+                />
+              )}
+              {!activeClip && preset.events[0] && (
+                <small className="sa-muted">
+                  事件位置是建议值，可按武器长度和判定调整。会随 GLB
+                  和游戏配置一起导出。
                 </small>
               )}
             </section>
@@ -1013,7 +1273,12 @@ export default function SkeletalAnimationApp() {
                 让灵感直接变成动作
               </p>
               <button
-                disabled={!ready || loading}
+                disabled={
+                  !ready ||
+                  loading ||
+                  Boolean(presetLoading) ||
+                  Boolean(batchProgress)
+                }
                 onClick={() => input.current?.click()}
               >
                 选择 GLB 文件
@@ -1060,6 +1325,80 @@ export default function SkeletalAnimationApp() {
             <Icon name="close" size={16} />
           </button>
         </div>
+      )}
+      {batchOpen && (
+        <Modal
+          title="批量制作游戏动作"
+          subtitle="共享当前骨骼映射、镜像、IK 与根位移设置。每个动作使用原始节奏和完整关键帧。"
+          onClose={() => !batchProgress && setBatchOpen(false)}
+        >
+          <div className="sa-batch-filters">
+            {CATEGORY_NAMES.map((c) => (
+              <button
+                className="sa-button sa-small"
+                disabled={Boolean(batchProgress)}
+                key={c}
+                onClick={() =>
+                  setBatchIds(
+                    PRESETS.filter((p) => c === "全部" || p.category === c).map(
+                      (p) => p.id,
+                    ),
+                  )
+                }
+              >
+                {c}
+              </button>
+            ))}
+          </div>
+          <div className="sa-batch-list">
+            {PRESETS.map((p) => (
+              <label key={p.id}>
+                <input
+                  type="checkbox"
+                  disabled={Boolean(batchProgress)}
+                  checked={batchIds.includes(p.id)}
+                  onChange={(e) =>
+                    setBatchIds((ids) =>
+                      e.target.checked
+                        ? [...ids, p.id]
+                        : ids.filter((id) => id !== p.id),
+                    )
+                  }
+                />
+                <span>
+                  {p.name}
+                  <small>
+                    {p.source} · {MODE_NAMES[p.mode]}
+                  </small>
+                </span>
+              </label>
+            ))}
+          </div>
+          {batchProgress && (
+            <p className="sa-batch-progress" role="status">
+              正在制作 {batchProgress}
+            </p>
+          )}
+          <div className="sa-modal-actions">
+            <button
+              className="sa-button"
+              onClick={() =>
+                batchProgress
+                  ? (batchCancel.current = true)
+                  : setBatchOpen(false)
+              }
+            >
+              {batchProgress ? "停止后续制作" : "取消"}
+            </button>
+            <button
+              className="sa-button sa-primary"
+              disabled={!batchIds.length || Boolean(batchProgress)}
+              onClick={() => void batchSave()}
+            >
+              制作 {batchIds.length} 个动作
+            </button>
+          </div>
+        </Modal>
       )}
       {mappingOpen && (
         <Modal
@@ -1139,8 +1478,9 @@ export default function SkeletalAnimationApp() {
               <div>
                 <h3>选择预设，检查适配</h3>
                 <p>
-                  支持 Mixamo、VRM
-                  和常见人形命名。骨骼适配面板可以补全或更正映射。预设按绑定姿态和骨骼轴向生成，不同模型可能需要微调。
+                  支持 Mixamo、VRM 和常见人形命名。预设来自 Quaternius 与 KayKit
+                  的 CC0
+                  关键帧动画；按绑定姿态与腿长重定向。不同体型、武器握点和椅子高度仍需按场景调整。
                 </p>
               </div>
             </article>
@@ -1159,7 +1499,9 @@ export default function SkeletalAnimationApp() {
                 <h3>导出使用</h3>
                 <p>
                   下载包含模型与动画的
-                  GLB，可选打包收藏动作，并保留模型原始动画。收藏保存在当前页面内，刷新前请导出。模型不上传服务器。
+                  GLB，可选批量制作并打包收藏动作。循环类型、根位移和建议事件写入
+                  GLB 的 animation.extras.motionLab，并可单独下载
+                  JSON。收藏仅保存在当前页面，刷新前请导出。武器、杯子、椅子等道具需在游戏中独立挂接，动画不包含道具。
                 </p>
               </div>
             </article>
@@ -1223,7 +1565,8 @@ export default function SkeletalAnimationApp() {
           <div className="sa-export-summary">
             <Icon name="file" size={24} />
             <span>
-              glTF Binary 2.0<small>30 FPS 烘焙 · 保留模型原始比例</small>
+              glTF Binary 2.0
+              <small>{settings.fps} FPS 烘焙 · 含游戏动作元数据</small>
             </span>
             <span className="sa-tag">.GLB</span>
           </div>
@@ -1234,6 +1577,13 @@ export default function SkeletalAnimationApp() {
               onClick={() => setExportOpen(false)}
             >
               取消
+            </button>
+            <button
+              className="sa-button"
+              disabled={exporting}
+              onClick={downloadConfiguration}
+            >
+              下载游戏配置
             </button>
             <button
               className="sa-button sa-primary"

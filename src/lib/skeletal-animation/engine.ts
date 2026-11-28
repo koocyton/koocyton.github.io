@@ -7,14 +7,14 @@ import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
 import { createDemo } from "./demo";
+import { loadMotion, type MotionData } from "./motion-data";
+import { HumanoidRetargeter } from "./retarget";
 import {
   autoMap,
-  motion,
   PRESETS,
   type Mapping,
   type MotionSettings,
   type PoseKey,
-  type Role,
 } from "./presets";
 
 type Rest = {
@@ -32,6 +32,18 @@ export type ModelInfo = {
   vertices: number;
   originalClips: { id: string; name: string; duration: number }[];
 };
+export type GameMetadata = {
+  name: string;
+  duration: number;
+  fps: number;
+  loop: boolean;
+  endBehavior: string;
+  rootMotion: boolean;
+  source?: string;
+  sourceClip?: string;
+  events: { name: string; time: number }[];
+};
+export type GameClip = THREE.AnimationClip & { gameMetadata?: GameMetadata };
 export type SavedClip = { id: string; name: string; clip: THREE.AnimationClip };
 export class MotionEngine {
   renderer: THREE.WebGLRenderer;
@@ -76,6 +88,8 @@ export class MotionEngine {
     new THREE.MeshBasicMaterial({ color: 0xc1f17c, depthTest: false }),
   );
   private selected = "";
+  private motionCache = new Map<string, MotionData>();
+  private retargeter: HumanoidRetargeter | null = null;
   private characterFrame = new THREE.Quaternion();
 
   constructor(private host: HTMLElement) {
@@ -198,6 +212,10 @@ export class MotionEngine {
       this.disposeObject(gltf.scene);
       throw new Error("加载已取消");
     }
+    gltf.animations.forEach((clip, i) => {
+      const metadata = gltf.parser.json.animations?.[i]?.extras?.motionLab;
+      if (metadata) (clip as GameClip).gameMetadata = metadata;
+    });
     return this.install(gltf.scene, gltf.animations, file.name);
   }
   private install(
@@ -237,6 +255,7 @@ export class MotionEngine {
     this.objectRest.clear();
     this.clipBase.clear();
     this.settings = null;
+    this.retargeter = null;
     this.wrapper.position.set(0, 0, 0);
     this.wrapper.scale.setScalar(1);
     this.wrapper.add(model);
@@ -372,6 +391,17 @@ export class MotionEngine {
       })),
     };
   }
+  async preparePreset(id: string) {
+    const preset = PRESETS.find((p) => p.id === id);
+    if (!preset) throw Error("未找到动作预设。");
+    if (preset.id === "rest") return;
+    const data = await loadMotion(preset.asset);
+    this.motionCache.set(preset.asset, data);
+    if (id === "squat") {
+      const idle = PRESETS.find((p) => p.id === "idle")!;
+      this.motionCache.set(idle.asset, await loadMotion(idle.asset));
+    }
+  }
   configure(settings: MotionSettings) {
     const mappingChanged =
       JSON.stringify(this.settings?.mapping) !==
@@ -386,13 +416,15 @@ export class MotionEngine {
         morph: (o as THREE.Mesh).morphTargetInfluences?.slice(),
       }));
       this.restoreObjects();
-      for (const role of ["leftUpperArm", "rightUpperArm"] as const) {
-        const bone = this.bones.find((b) => b.name === settings.mapping[role]);
-        if (bone) bone.quaternion.copy(this.rest.get(bone.uuid)!.neutral);
-      }
       this.model?.updateMatrixWorld(true);
-      for (const bone of this.bones)
-        bone.getWorldQuaternion(this.rest.get(bone.uuid)!.motionWorld);
+      this.retargeter = this.model
+        ? new HumanoidRetargeter(
+            this.model,
+            this.bones,
+            settings.mapping,
+            this.characterFrame,
+          )
+        : null;
       for (const { o, p, q, s, morph } of previous) {
         o.position.copy(p);
         o.quaternion.copy(q);
@@ -408,6 +440,7 @@ export class MotionEngine {
     this.mixer?.stopAllAction();
     if (this.model) this.mixer?.uncacheRoot(this.model);
     this.activeClip = clip;
+    if (clip) this.loop = (clip as GameClip).gameMetadata?.loop ?? true;
     this.mixer =
       clip && this.model ? new THREE.AnimationMixer(this.model) : null;
     this.clipBase.clear();
@@ -479,69 +512,15 @@ export class MotionEngine {
         this.clipBase.set(b.uuid, b.quaternion.clone());
     } else {
       this.restoreObjects();
-      for (const [role, name] of Object.entries(this.settings.mapping)) {
-        const b = this.bones.find((b) => b.name === name);
-        if (!b) continue;
-        const rest = this.rest.get(b.uuid)!;
-        let sourceRole = role;
-        if (this.settings.mirror)
-          sourceRole = role.startsWith("left")
-            ? role.replace("left", "right")
-            : role.replace("right", "left");
-        const angles = motion(
-          this.settings.preset,
-          sourceRole as Role,
+      const preset = PRESETS.find((p) => p.id === this.settings!.preset);
+      const data = preset && this.motionCache.get(preset.asset);
+      if (preset?.id !== "rest" && data)
+        this.retargeter?.apply(
+          data,
           time / this.duration,
-        ).map((a) => a * this.settings!.strength);
-        if (this.settings.mirror) {
-          angles[1] *= -1;
-          angles[2] *= -1;
-        }
-        // Express character-space rotations in each bone's bind-frame axes.
-        const delta = new THREE.Quaternion().setFromEuler(
-          new THREE.Euler(...(angles as [number, number, number])),
+          this.settings,
+          this.motionCache.get(PRESETS.find((p) => p.id === "idle")!.asset),
         );
-        delta
-          .premultiply(this.characterFrame)
-          .multiply(this.characterFrame.clone().invert());
-        const frame =
-          this.settings.preset === "rest" ? rest.world : rest.motionWorld;
-        const localDelta = frame
-          .clone()
-          .invert()
-          .multiply(delta)
-          .multiply(frame);
-        b.quaternion
-          .copy(
-            this.settings.preset !== "rest" && role.endsWith("UpperArm")
-              ? rest.neutral
-              : rest.q,
-          )
-          .multiply(localDelta);
-        if (role === "hips") {
-          let offset = 0;
-          const phase = time / this.duration;
-          if (this.settings.preset === "jump")
-            offset = Math.sin(Math.PI * phase) ** 4 * 0.22;
-          if (this.settings.preset === "squat")
-            offset = (-(1 - Math.cos(phase * Math.PI * 2)) / 2) * 0.13;
-          // World vertical displacement converted through parent rotation and scale.
-          if (offset && b.parent) {
-            const inv = b.parent.matrixWorld.clone().invert();
-            const v = new THREE.Vector3(
-              0,
-              offset *
-                this.modelHeight *
-                this.settings.strength *
-                this.wrapper.scale.x,
-              0,
-            );
-            const origin = new THREE.Vector3().applyMatrix4(inv);
-            v.applyMatrix4(inv).sub(origin);
-            b.position.add(v);
-          }
-        }
-      }
     }
     for (const b of this.bones)
       b.quaternion.multiply(
@@ -552,7 +531,17 @@ export class MotionEngine {
   bake(name: string): THREE.AnimationClip {
     if (!this.model || !this.bones.length || !this.settings)
       throw new Error("模型需要已有骨骼，才能生成动画。");
-    const count = Math.max(2, Math.ceil(this.duration * 30));
+    const preset = PRESETS.find((p) => p.id === this.settings!.preset);
+    if (
+      !this.activeClip &&
+      preset?.id !== "rest" &&
+      !this.motionCache.has(preset!.asset)
+    )
+      throw Error("动作还在加载，请稍后再导出。");
+    const count = Math.max(
+      2,
+      Math.ceil((this.duration / this.settings.speed) * this.settings.fps),
+    );
     const times = Array.from(
       { length: count + 1 },
       (_, i) => ((i / count) * this.duration) / this.settings!.speed,
@@ -593,11 +582,40 @@ export class MotionEngine {
       );
     });
     this.evaluate(this.time);
-    return new THREE.AnimationClip(
+    const clip = new THREE.AnimationClip(
       name,
       this.duration / this.settings.speed,
       tracks,
     ).optimize();
+    const previous =
+      this.activeClip && (this.activeClip as GameClip).gameMetadata;
+    (clip as GameClip).gameMetadata = {
+      name,
+      duration: clip.duration,
+      fps: this.settings.fps,
+      loop: this.activeClip
+        ? (previous?.loop ?? this.loop)
+        : preset?.mode === "loop",
+      endBehavior: this.activeClip
+        ? (previous?.endBehavior ?? "hold")
+        : preset?.mode === "loop"
+          ? "repeat"
+          : "hold",
+      rootMotion: this.settings.rootMotion,
+      source: this.activeClip
+        ? (previous?.source ?? "Imported")
+        : preset?.source,
+      sourceClip: this.activeClip
+        ? (previous?.sourceClip ?? this.activeClip.name)
+        : preset?.clip,
+      events: !this.activeClip
+        ? (preset?.events ?? []).map((e) => ({
+            name: e.name,
+            time: (this.settings!.eventPhase ?? e.at) * clip.duration,
+          }))
+        : (previous?.events ?? []),
+    };
+    return clip;
   }
   async export(
     clips: THREE.AnimationClip[],
@@ -624,7 +642,8 @@ export class MotionEngine {
     const all = [...(includeOriginal ? this.originalClips : []), ...clips];
     const names = new Set<string>();
     const animations = all.map((c) => {
-      const clip = c.clone();
+      const clip = c.clone() as GameClip;
+      clip.gameMetadata = (c as GameClip).gameMetadata;
       let name = clip.name || "Animation",
         i = 2;
       while (names.has(name)) name = `${clip.name}_${i++}`;
@@ -633,7 +652,26 @@ export class MotionEngine {
       return clip;
     });
     try {
-      const data = await new GLTFExporter().parseAsync(copy, {
+      const metadata = animations.map((clip, i) => ({
+        ...(clip as GameClip).gameMetadata,
+        name: clip.name,
+        index: i,
+      }));
+      copy.userData.motionLab = { version: 2, clips: metadata };
+      const exporter = new GLTFExporter().register((writer) => ({
+        afterParse: () => {
+          const json = (
+            writer as unknown as {
+              json: { animations?: { extras?: unknown }[] };
+            }
+          ).json;
+          json.animations?.forEach((a, i) => {
+            if ((animations[i] as GameClip).gameMetadata)
+              a.extras = { motionLab: metadata[i] };
+          });
+        },
+      }));
+      const data = await exporter.parseAsync(copy, {
         binary: true,
         animations,
         onlyVisible: false,
