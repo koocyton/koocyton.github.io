@@ -1,6 +1,7 @@
 import http from "node:http";
 import { pathToFileURL } from "node:url";
 import { timingSafeEqual } from "node:crypto";
+const REQUEST_TIMEOUT_MS = 30 * 60 * 1000;
 
 /** Fixed-upstream relay for a static site. Never accept a caller-provided upstream. */
 export function createMotionProxy({
@@ -35,10 +36,10 @@ export function createMotionProxy({
     if (!key) { json(401, "API key required"); return; }
     if (!isModels && !(req.headers["content-type"] || "").toLowerCase().startsWith("application/json")) { json(415, "JSON required"); return; }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 175000);
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     const disconnect = () => { if (!res.writableEnded) controller.abort(); };
     res.on("close", disconnect);
-    req.setTimeout(30000, () => controller.abort());
+    req.setTimeout(REQUEST_TIMEOUT_MS, () => controller.abort());
     try {
       let payload;
       if (!isModels) {

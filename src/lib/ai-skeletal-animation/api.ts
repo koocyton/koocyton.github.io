@@ -4,6 +4,7 @@ export type ApiSettings = { baseUrl: string; apiKey: string; model: string };
 export type ChatMessage = { role: "user" | "assistant"; content: string };
 export type Plan = { intent: "chat" | "generate"; message: string; references: string[] };
 const MIN_REFERENCES = 2, MAX_REFERENCES = 6;
+const API_TIMEOUT_MS = 30 * 60 * 1000;
 export function completionsUrl(base: string) {
   const raw = base.trim().replace(/\/+$/, "");
   if (!raw) throw Error("请填写 API Base URL。");
@@ -41,7 +42,7 @@ export async function listModels(settings: Pick<ApiSettings, "baseUrl" | "apiKey
   const controller = new AbortController();
   const cancel = () => controller.abort(signal.reason);
   signal.addEventListener("abort", cancel, { once: true });
-  const timeout = setTimeout(() => controller.abort(new Error("模型列表请求超过 20 秒，请重试。")), 20000);
+  const timeout = setTimeout(() => controller.abort(new Error("模型列表请求超过 30 分钟，请重试。")), API_TIMEOUT_MS);
   try {
     const response = await fetch(url, {
       method: "GET", signal: controller.signal, cache: "no-store",
@@ -77,7 +78,7 @@ async function completion(settings: ApiSettings, messages: {role: string; conten
   const cancel = () => controller.abort(signal.reason);
   if (signal.aborted) cancel();
   signal.addEventListener("abort", cancel, { once: true });
-  const timeout = setTimeout(() => controller.abort(new Error("请求超过 180 秒，请重试或减少动作复杂度。")), 180000);
+  const timeout = setTimeout(() => controller.abort(new Error("请求超过 30 分钟，请重试或减少动作复杂度。")), API_TIMEOUT_MS);
   try {
     const response = await fetch(endpoint, {
       method: "POST", signal: controller.signal,

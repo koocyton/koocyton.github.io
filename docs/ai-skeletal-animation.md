@@ -16,6 +16,8 @@
 发送的是骨架名称、层级、默认姿态、长度、所选预置的位移与旋转关键帧、当前 AI 动画和最近对话；网格和纹理留在浏览器。
 动画与对话不持久化，刷新前请导出。生成过程通常分两次 API 调用。参考数量不合要求时最多额外请求一次重选；返回数据仍有无法在本地修复的结构错误时，页面会显示修正进度，并额外调用一次 AI 修正，最多一次，不会无限重试。调用会产生相应 API 费用。
 
+模型列表、参考选择、动画生成和纠错的每次 API 请求超时均为 30 分钟；Node 代理的上游请求和连接空闲超时也为 30 分钟。用户点击“停止”仍会立即取消。这里按单次请求计时，多阶段生成并非合计最多 30 分钟。已运行的 Node 代理需重启以应用修改。
+
 ## 数据协议与限制
 
 第一步向 AI 发送预置目录，让它返回 `{intent, message, references}`。生成任务必须选择 2–6 个不同 ID，普通问答保持空列表；选择太少、重复后不足两个或超过六个时，客户端最多再请求 AI 重选一次，不随意补入无关动作。选择说明会随对话传给第二步。
@@ -117,7 +119,8 @@ location /api/ai/ {
     proxy_http_version 1.1;
     proxy_set_header Authorization $http_authorization;
     proxy_set_header Origin $http_origin;
-    proxy_read_timeout 180s;
+    proxy_read_timeout 1800s;
+    proxy_send_timeout 1800s;
     client_max_body_size 2m;
     proxy_buffering off;
 }
