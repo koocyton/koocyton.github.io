@@ -8,7 +8,7 @@ import * as T from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { createMotionProxy } from "./ai-motion-proxy.mjs";
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "ai-motion-tests-"));
-const modules = ["skeletal-animation/rig", "skeletal-animation/calibration", "skeletal-animation/presets", "skeletal-animation/motion-data", "skeletal-animation/retarget", "skeletal-animation/demo", "skeletal-animation/engine", "ai-skeletal-animation/motion", "ai-skeletal-animation/api"];
+const modules = ["skeletal-animation/rig", "skeletal-animation/calibration", "skeletal-animation/presets", "skeletal-animation/motion-data", "skeletal-animation/retarget", "skeletal-animation/demo", "skeletal-animation/engine", "ai-skeletal-animation/motion", "ai-skeletal-animation/response", "ai-skeletal-animation/api"];
 const originalFetch = globalThis.fetch;
 let proxy;
 try {
@@ -24,6 +24,16 @@ try {
   const load = (name) => import(pathToFileURL(path.join(temporary, name + ".mjs")));
   const { MOTION_DATA_CONTRACT, validateAnimation, animationClip, referenceData, rigContext } = await load("ai-skeletal-animation/motion");
   const { completionsUrl, modelsUrl, isDeepSeek, listModels, planMotion, generateMotion } = await load("ai-skeletal-animation/api");
+  const { parseAnimationJson } = await load("ai-skeletal-animation/response");
+  const wrapped = { name: 'brace } [ and escaped "quote"', times: [0,1], nested: { text: "test" } };
+  for (const content of [JSON.stringify(wrapped), `\uFEFF${JSON.stringify(wrapped)}\n`, `\`\`\`json\n${JSON.stringify(wrapped)}\n\`\`\``, `结果如下：\n${JSON.stringify(wrapped)}\n以上是结果。`, `<think>分析 {"unused":true}</think>\n${JSON.stringify(wrapped)}`]) assert.deepEqual(parseAnimationJson(content), wrapped);
+  assert.deepEqual(parseAnimationJson(`<think>示例：\n\`\`\`json\n{"unused":true}\n\`\`\`\n</think>\n${JSON.stringify(wrapped)}`), wrapped);
+  assert.throws(() => parseAnimationJson('{"name":"incomplete","tracks":[{"bone":"Head"}]'), /截断|未闭合/);
+  assert.throws(() => parseAnimationJson('{"value":1,}'), /不是合法 JSON/);
+  assert.throws(() => parseAnimationJson('{"first":1}\n{"second":2}'), /多个 JSON/);
+  assert.throws(() => parseAnimationJson('```json\n{"first":1}\n```\n```json\n{"second":2}\n```'), /多个 JSON/);
+  assert.throws(() => parseAnimationJson('```json\n{"first":1}\n```\n{"second":2}'), /其他 JSON/);
+  assert.throws(() => parseAnimationJson('这是动作的解释，没有动画 JSON。'), /不是合法 JSON/);
   const { MotionEngine } = await load("skeletal-animation/engine");
   const { createDemo } = await load("skeletal-animation/demo");
   const { autoMap, PRESETS } = await load("skeletal-animation/presets");
@@ -188,6 +198,32 @@ try {
   assert(sent.motionDataContract.referenceAnimations.tracks.includes("positions[3*i..3*i+2]"));
   assert(sent.referenceAnimations[1].tracks.length === 17);
   assert(sent.targetRig.bones.length === 17); assert.equal(sent.currentAnimation, null);
+  let wrappedRequests = 0;
+  const planObject = { intent: "generate", message: "使用两个参考", references: ["idle", "walk"] };
+  globalThis.fetch = async () => { wrappedRequests++; return Response.json({ choices: [{ message: { content: `\`\`\`json\n${JSON.stringify(planObject)}\n\`\`\`` } }] }); };
+  assert.deepEqual((await planMotion(config, history, rig, signal)).references, ["idle", "walk"]);
+  assert.equal(wrappedRequests, 1, "complete fenced JSON must not cost another API request");
+  const malformed = JSON.stringify(value).slice(0, -8), formatProgress = [];
+  let formatRequests = 0;
+  globalThis.fetch = async (_url, init) => {
+    formatRequests++; const body = JSON.parse(init.body);
+    assert(body.messages[0].content.includes('"properties"'), "all compatible providers need the JSON contract in the actual prompt");
+    if (formatRequests === 2) {
+      assert(body.messages.some((message) => message.role === "assistant" && message.content === malformed));
+      assert(body.messages.at(-1).content.includes("不要只补发结尾"));
+    }
+    return Response.json({ choices: [{ finish_reason: "stop", message: { content: formatRequests === 1 ? malformed : `动画如下：\n${JSON.stringify(value)}` } }] });
+  };
+  assert.equal(validateAnimation(await generateMotion(config, history, rig, references, null, signal, undefined, (message) => formatProgress.push(message)), boneNames, 2, "Hips").name, "AI Nod");
+  assert.equal(formatRequests, 2); assert.equal(formatProgress.length, 1);
+  let invalidFormats = 0;
+  globalThis.fetch = async () => { invalidFormats++; return Response.json({ choices: [{ message: { content: malformed } }] }); };
+  await assert.rejects(generateMotion(config, history, rig, references, null, signal), /动画生成：AI 修正 JSON 格式后仍未能解析/);
+  assert.equal(invalidFormats, 2, "invalid JSON must stop after one corrective request");
+  const cancelFormat = new AbortController(); let cancelledFormats = 0;
+  globalThis.fetch = async () => { cancelledFormats++; cancelFormat.abort(); return Response.json({ choices: [{ message: { content: malformed } }] }); };
+  await assert.rejects(generateMotion(config, history, rig, references, null, cancelFormat.signal), { name: "AbortError" });
+  assert.equal(cancelledFormats, 1, "cancellation must prevent the corrective request");
   const deepseekConfig = { baseUrl: "https://api.deepseek.com", apiKey: "deepseek-test-key", model: "deepseek-flash" };
   const deepseekCalls = [];
   globalThis.fetch = async (url, init) => {

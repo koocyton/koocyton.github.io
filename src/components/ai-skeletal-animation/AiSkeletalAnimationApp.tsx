@@ -144,7 +144,7 @@ export default function AiSkeletalAnimationApp() {
     try {
       setPhase("AI 正在选择参考动作…");
       const rig = rigContext(e);
-      const plan = await planMotion({ ...settings }, history, rig, controller.signal);
+      const plan = await planMotion({ ...settings }, history, rig, controller.signal, setPhase);
       controller.signal.throwIfAborted();
       addMessage(plan.message, { references: plan.references });
       if (plan.intent === "chat") return;
@@ -152,7 +152,7 @@ export default function AiSkeletalAnimationApp() {
       const refs = await referenceData(e, plan.references, controller.signal);
       const generationHistory: ChatMessage[] = [...history, { role: "assistant", content: plan.message }];
       controller.signal.throwIfAborted(); setPhase(`正在发送 ${refs.length} 个参考动作的骨架、位移和旋转数据，AI 正在制作新动画…`);
-      const output = await generateMotion({ ...settings }, generationHistory, rig, refs, current?.data ?? null, controller.signal);
+      const output = await generateMotion({ ...settings }, generationHistory, rig, refs, current?.data ?? null, controller.signal, undefined, setPhase);
       controller.signal.throwIfAborted();
       const validate = (value: unknown) => validateAnimation(value, info.bones.map((b) => b.name), rig.rootLocalHeight, e.settings?.mapping.hips, rig.rootRestPosition);
       let data: AnimationData;
@@ -161,7 +161,7 @@ export default function AiSkeletalAnimationApp() {
         if (!errorText(error).startsWith("AI 动画数据无效：")) throw error;
         controller.signal.throwIfAborted();
         setPhase("动画数据未通过校验，AI 正在修正一次…");
-        const corrected = await generateMotion({ ...settings }, generationHistory, rig, refs, current?.data ?? null, controller.signal, { error: errorText(error), animation: output });
+        const corrected = await generateMotion({ ...settings }, generationHistory, rig, refs, current?.data ?? null, controller.signal, { error: errorText(error), animation: output }, setPhase);
         controller.signal.throwIfAborted();
         try { data = validate(corrected); }
         catch (correctionError) { throw Error(`AI 修正后仍未通过校验：${errorText(correctionError)}。本次未添加动画，请调整描述后重试。`); }
