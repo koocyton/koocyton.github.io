@@ -154,7 +154,8 @@ export default function AiSkeletalAnimationApp() {
       controller.signal.throwIfAborted(); setPhase(`正在发送 ${refs.length} 个参考动作的骨架、位移和旋转数据，AI 正在制作新动画…`);
       const output = await generateMotion({ ...settings }, generationHistory, rig, refs, current?.data ?? null, controller.signal, undefined, setPhase);
       controller.signal.throwIfAborted();
-      const validate = (value: unknown) => validateAnimation(value, info.bones.map((b) => b.name), rig.rootLocalHeight, e.settings?.mapping.hips, rig.rootRestPosition);
+      const roles = Object.fromEntries(Object.entries(e.settings?.mapping ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+      const validate = (value: unknown) => validateAnimation(value, info.bones.map((b) => b.name), rig.rootLocalHeight, e.settings?.mapping.hips, rig.rootRestPosition, roles);
       let data: AnimationData;
       try { data = validate(output); }
       catch (error) {

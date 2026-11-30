@@ -21,7 +21,7 @@
 ## 数据协议与限制
 
 第一步向 AI 发送预置目录，让它返回 `{intent, message, references}`。生成任务必须选择 2–6 个不同 ID，普通问答保持空列表；选择太少、重复后不足两个或超过六个时，客户端最多再请求 AI 重选一次，不随意补入无关动作。选择说明会随对话传给第二步。
-第二步使用 51 的引擎把已选预置重定向到当前角色，按目标 30 FPS 烘焙且保留源动作的根移动轨迹，再采样为与返回结果相同的 17 帧。因此每条参考旋转恰好 68 个数，根位置恰好 51 个数。发送每个主要骨骼的绝对局部位置、四元数、根运动和时间信息，并附带动作描述、分类、循环模式和来源片段名。所有已选动作都会发送；AI 可按身体部位或动作阶段组合近似参考。参考采样用于控制上下文体积，不是把整个二进制资源发给模型。返回的 `times` 也必须是 17 个数，每条 `rotations` 必须是 68 个数；schema 用 `minItems` 与 `maxItems` 固定这些长度，避免把某一参考的旧帧数少写一帧。
+第二步使用 51 的引擎把已选预置重定向到当前角色，按目标 30 FPS 烘焙且保留源动作的根移动轨迹，再采样为与返回结果相同的 17 帧。因此每条参考旋转恰好 68 个数，根位置恰好 51 个数。每条轨道除骨骼名外还带 `role`、中文 `part` 和 `region`，并给出该部位相对默认姿态的逐帧角度 `fromRestDegrees`；`partMotion` 汇总每个部位的最大摆动。所有已选动作都会发送；AI 只能把同一 `role` 的动作用到同一部位。参考采样用于控制上下文体积，不是把整个二进制资源发给模型。返回的 `times` 也必须是 17 个数，每条 `rotations` 必须是 68 个数，且 `role` 与 `bone` 必须成对；schema 固定这些长度和部位枚举。
 
 请求通过 `motionDataContract` 明确数据格式与含义，`targetRig` 提供目标骨架，`referenceAnimations` 提供真实的采样轨道：
 
@@ -34,6 +34,8 @@
 | `boneLengthModel` | 恰有一个子骨骼时的连线长度；分叉、末端返回 null，避免猜测。 |
 | `duration / times / frameCount` | 时长与各采样时间均以秒计，帧数为 `times.length`，包含 0 和 duration。 |
 | `sampling.bakedFPS / sampledFPS` | 烘焙目标帧率、实际参考采样率；末尾补帧会使实际烘焙间隔与目标帧率略有差异。 |
+| `tracks[].role / part / region` | 人形部位、中文名和所属区域。返回轨道必须使用同一 `role` 与精确 `bone`。 |
+| `tracks[].fromRestDegrees / partMotion` | 相对默认姿态的 XYZ 欧拉角（度）及该部位最大摆动角度，用来阅读动作；精确姿态仍是 `rotations`。 |
 | `tracks[].rotations` | 时间轴对应的展平绝对局部四元数，`4*i` 开始的四个数对应 `times[i]`，顺序 xyzw。 |
 | `tracks[].positions / rootPositions` | 同一时间轴上的绝对父节点局部坐标，`3*i` 开始的三个数对应 `times[i]`；根位置与相应骨骼轨道一致。 |
 | `rootMotion.displacements / netDisplacement / pathLength` | 相对首帧的每帧偏移、末帧偏移、采样路径累计长度，均在根骨骼父节点局部坐标中，包含 XYZ 运动。 |
@@ -49,7 +51,7 @@ AI 按该格式返回一个全新的动画，而非预置 ID。客户端创建�
   "duration": 1,
   "loop": false,
   "times": [0, 0.5, 1],
-  "tracks": [{"bone": "Head", "rotations": [0,0,0,1, 0.1,0,0,0.995, 0,0,0,1]}],
+  "tracks": [{"bone": "Head", "role": "head", "rotations": [0,0,0,1, 0.1,0,0,0.995, 0,0,0,1]}],
   "rootPositions": []
 }
 ```

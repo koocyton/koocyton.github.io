@@ -1,5 +1,5 @@
 import * as T from "three";
-import { PRESETS, type MotionSettings } from "../skeletal-animation/presets";
+import { PRESETS, ROLES, type MotionSettings } from "../skeletal-animation/presets";
 import type { GameClip, MotionEngine } from "../skeletal-animation/engine";
 
 export type AnimationData = {
@@ -16,6 +16,32 @@ export type AnimationData = {
 const round = (n: number) => Number(n.toPrecision(7));
 /** Shared by reference samples and the animation the model must return. */
 export const OUTPUT_FRAME_COUNT = 17;
+const PART_NAMES = Object.fromEntries(ROLES) as Record<string, string>;
+export function bodyRegion(role: string | null) {
+  if (role === "hips" || role === "spine" || role === "chest") return "躯干";
+  if (role === "neck" || role === "head") return "头颈";
+  if (role === "leftUpperArm" || role === "leftLowerArm" || role === "leftHand") return "左臂";
+  if (role === "rightUpperArm" || role === "rightLowerArm" || role === "rightHand") return "右臂";
+  if (role === "leftUpperLeg" || role === "leftLowerLeg" || role === "leftFoot") return "左腿";
+  if (role === "rightUpperLeg" || role === "rightLowerLeg" || role === "rightFoot") return "右腿";
+  return "其他";
+}
+/** Degrees of the animated local rotation relative to the imported rest pose. */
+function gestureFromRest(rest: number[], rotations: number[]) {
+  const restRotation = new T.Quaternion().fromArray(rest);
+  const rotation = new T.Quaternion();
+  const euler = new T.Euler();
+  const fromRestDegrees: number[] = [];
+  let maxDegreesFromRest = 0;
+  for (let i = 0; i < rotations.length; i += 4) {
+    rotation.fromArray(rotations, i).normalize();
+    const delta = restRotation.clone().invert().multiply(rotation);
+    maxDegreesFromRest = Math.max(maxDegreesFromRest, 2 * Math.acos(Math.min(1, Math.abs(delta.w))) * 180 / Math.PI);
+    euler.setFromQuaternion(delta, "XYZ");
+    fromRestDegrees.push(round(euler.x * 180 / Math.PI), round(euler.y * 180 / Math.PI), round(euler.z * 180 / Math.PI));
+  }
+  return { fromRestDegrees, maxDegreesFromRest: round(maxDegreesFromRest) };
+}
 export const MOTION_DATA_CONTRACT = {
   format: "motion-lab-ai-animation", version: 1,
   coordinates: {
@@ -33,11 +59,11 @@ export const MOTION_DATA_CONTRACT = {
   referenceAnimations: {
     duration: "秒；times 是共用的秒制时间轴，0 到 duration，frameCount = times.length。参考和返回都固定 17 帧。",
     sampling: "由当前角色重定向后的真实预置动画按 bakedFPS 烘焙，再采样为恰好 17 帧：times[i] = duration * i / 16，末帧等于 duration。因此每条 rotations 恰好 68 个数，positions 与 rootPositions 恰好 51 个数。sampledFPS 是该参考的采样率，不是返回动画要抄的数组长度以外的另一套帧数。",
-    tracks: "每项包含 bone、rotations 和 positions：rotations[4*i..4*i+3] 与 positions[3*i..3*i+2] 都对应 times[i]。旋转插值用四元数 SLERP，位置插值用线性插值。",
+    tracks: "每项包含 bone、role、part、region、parent、restRotation、rotations、fromRestDegrees 和 positions。role/part/region 标明这条轨道是哪个部位，例如 role=leftUpperLeg、part=左大腿、region=左腿；只把同一 role 的动作用到同一部位。rotations[4*i..4*i+3] 与 positions[3*i..3*i+2] 都对应 times[i]。fromRestDegrees[3*i..3*i+2] 是该部位相对默认姿态的 XYZ 欧拉角（度），用来阅读这个部位怎么动；精确姿态仍是 rotations。positions 是父节点局部坐标，除根骨骼外通常接近默认位置，不是该部位的动作幅度。partMotion 列出每个部位相对默认姿态的最大摆动角度。旋转插值用四元数 SLERP，位置插值用线性插值。",
     rootMotion: "rootPositions 是 rootBone 的绝对局部坐标；rootMotion.displacements 是各帧减去首帧坐标，netDisplacement 是末帧减首帧，pathLength 是采样路径累计长度，三者都在根骨骼父节点局部空间。enabled 表示保留源轨迹，不保证每个动作存在水平位移。",
   },
   output: {
-    fields: "只返回 {name,duration,loop,times,tracks:[{bone,rotations}],rootPositions}。times 必须恰好 17 个数，每条 rotations 必须恰好 68 个数，rootPositions 必须为 0 或 51 个数。参考数据已经是这个长度；返回时按新 duration 重写时间值，不能少最后一帧变成 16 帧或 64 个数。",
+    fields: "只返回 {name,duration,loop,times,tracks:[{bone,role,rotations}],rootPositions}。每条轨道的 role 与 bone 必须是 outputRequirements.bodyParts 里的同一部位，不能把一个部位的旋转写到另一个部位。times 必须恰好 17 个数，每条 rotations 必须恰好 68 个数，rootPositions 必须为 0 或 51 个数。参考数据已经是这个长度；返回时按新 duration 重写时间值，不能少最后一帧变成 16 帧或 64 个数。",
     constraints: "保持骨长与默认缩放。仅 rootBone 可以平移；其他骨骼保留默认局部位置，不输出缩放轨道。无需根移动时 rootPositions=[]；需要移动时返回绝对局部坐标，不要把 displacements 直接当作 rootPositions。",
     application: "客户端校验后创建新的 Three.js AnimationClip，加入当前角色动画列表；导出 GLB 时保留原动画并追加新动画。",
   },
@@ -132,6 +158,8 @@ export async function referenceData(engine: MotionEngine, ids: string[], signal?
         const interpolant = (track as T.KeyframeTrack & { createInterpolant(): T.Interpolant }).createInterpolant();
         return times.flatMap((t) => Array.from(interpolant.evaluate(t)).slice(0, size).map(round));
       };
+      const roleByBone = new Map(Object.entries(settings.mapping).flatMap(([role, name]) => name ? [[name, role] as const] : []));
+      const roleOrder = new Map(ROLES.map(([role], index) => [role, index]));
       const rootPositions = clip.tracks.filter((t) => t.name === `${settings.mapping.hips}.position`).flatMap((t) => sample(t, 3));
       const rootVectors = times.flatMap((_, i) => rootPositions.length ? [new T.Vector3().fromArray(rootPositions, i * 3)] : []);
       const start = rootVectors[0];
@@ -141,16 +169,25 @@ export async function referenceData(engine: MotionEngine, ids: string[], signal?
         netDisplacement: start ? rootVectors.at(-1)!.clone().sub(start).toArray().map(round) : null,
         pathLength: start ? round(rootVectors.slice(1).reduce((sum, p, i) => sum + p.distanceTo(rootVectors[i]), 0)) : null,
       };
+      const tracks = clip.tracks.filter((t) => t.name.endsWith(".quaternion") && chosen.has(t.name.slice(0, -11))).map((t) => {
+        const bone = t.name.slice(0, -11), positions = clip.tracks.find((track) => track.name === `${bone}.position`)!;
+        const node = engine.bones.find((item) => item.name === bone);
+        const role = roleByBone.get(bone) ?? null;
+        const restRotation = node ? engine.restTransform(node).rotation.map(round) : [0, 0, 0, 1];
+        const rotations = sample(t, 4);
+        return {
+          bone, role, part: role ? PART_NAMES[role] ?? role : bone, region: bodyRegion(role),
+          parent: node?.parent && engine.bones.includes(node.parent as T.Bone) ? node.parent.name : null,
+          restRotation, rotations, ...gestureFromRest(restRotation, rotations), positions: sample(positions, 3),
+        };
+      }).sort((a, b) => (roleOrder.get(a.role ?? "") ?? 100) - (roleOrder.get(b.role ?? "") ?? 100));
       return {
         id, name: preset.name, category: preset.category, description: preset.description,
         mode: preset.mode, sourceClip: preset.clip,
         duration: clip.duration, loop: preset.mode === "loop", times, frameCount: times.length,
         sampling: { bakedFPS: settings.fps, sampledFPS: intervals / clip.duration, frameCount: OUTPUT_FRAME_COUNT, includesEndpoints: true },
-        tracks: clip.tracks.filter((t) => t.name.endsWith(".quaternion") && chosen.has(t.name.slice(0, -11))).map((t) => {
-          const bone = t.name.slice(0, -11), positions = clip.tracks.find((track) => track.name === `${bone}.position`)!;
-          return { bone, rotations: sample(t, 4), positions: sample(positions, 3) };
-        }),
-        rootPositions, rootMotion,
+        partMotion: tracks.map(({ role, part, region, bone, maxDegreesFromRest }) => ({ role, part, region, bone, maxDegreesFromRest })),
+        tracks, rootPositions, rootMotion,
       };
     });
   } finally {
@@ -167,7 +204,7 @@ function numbers(value: unknown, label: string): number[] {
   return value as number[];
 }
 /** Treat model output as untrusted data; never execute generated code. */
-export function validateAnimation(value: unknown, boneNames: string[], height: number, rootBone?: string, rootOrigin = [0, 0, 0]): AnimationData {
+export function validateAnimation(value: unknown, boneNames: string[], height: number, rootBone?: string, rootOrigin = [0, 0, 0], roles?: Record<string, string>): AnimationData {
   if (!value || typeof value !== "object") fail("需要 JSON 对象");
   const d = value as AnimationData;
   if (typeof d.name !== "string" || !d.name.trim() || d.name.length > 80) fail("名称应为 1–80 个字符");
@@ -192,6 +229,11 @@ export function validateAnimation(value: unknown, boneNames: string[], height: n
   const tracks = d.tracks.map((track) => {
     if (!track || !boneNames.includes(track.bone) || seen.has(track.bone)) fail("存在未知或重复骨骼");
     seen.add(track.bone);
+    if (roles && Object.keys(roles).length) {
+      const role = (track as { role?: unknown }).role;
+      const expected = Object.entries(roles).find(([, name]) => name === track.bone)?.[0];
+      if (typeof role !== "string" || roles[role] !== track.bone) fail(expected ? `${track.bone} 是${PART_NAMES[expected] ?? expected}，role 必须为 ${expected}` : `${track.bone} 不是已映射的身体部位`);
+    }
     const rotations = numbers(track.rotations, "四元数").slice();
     if (rotations.length !== times.length * 4) fail(`${track.bone} 的旋转帧数不匹配：时间轴 ${times.length} 帧，需要 ${times.length * 4} 个旋转数值，实际 ${rotations.length} 个`);
     for (let i = 0; i < rotations.length; i += 4) {
