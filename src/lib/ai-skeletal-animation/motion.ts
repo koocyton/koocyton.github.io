@@ -16,6 +16,8 @@ export type AnimationData = {
 const round = (n: number) => Number(n.toPrecision(7));
 /** Shared by reference samples and the animation the model must return. */
 export const OUTPUT_FRAME_COUNT = 17;
+/** One upload stays readable. Zero is allowed; the model chooses the count up to this ceiling. */
+export const MAX_REFERENCE_COUNT = 12;
 const PART_NAMES = Object.fromEntries(ROLES) as Record<string, string>;
 export function bodyRegion(role: string | null) {
   if (role === "hips" || role === "spine" || role === "chest") return "躯干";
@@ -245,7 +247,7 @@ export async function localMotionQuery(engine: MotionEngine, requests: LocalRequ
     const op = request?.op;
     try {
       if (op === "references") {
-        const ids = [...new Set(request.ids ?? [])].filter((id) => PRESETS.some((preset) => preset.id === id)).slice(0, 6);
+        const ids = [...new Set(request.ids ?? [])].filter((id) => PRESETS.some((preset) => preset.id === id)).slice(0, MAX_REFERENCE_COUNT);
         if (!ids.length) { results.push({ op, error: "没有可采样的预置动作。" }); continue; }
         const animations = await referenceData(engine, ids, signal);
         animations.forEach((animation) => cache.set(animation.id, animation));

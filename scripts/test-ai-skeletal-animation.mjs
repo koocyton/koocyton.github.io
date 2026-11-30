@@ -343,7 +343,7 @@ try {
   globalThis.fetch = async (_url, init) => {
     approximatePlanCalls++;
     const body = JSON.parse(init.body);
-    assert(body.messages.some((message) => message.content.includes("即使没有完全匹配") && message.content.includes("2–6")));
+    assert(body.messages.some((message) => message.content.includes("即使没有完全匹配") && message.content.includes("references 由你决定") && message.content.includes("motion-lab-ai-animation")));
     return Response.json({ choices: [{ message: { content: JSON.stringify({ intent: "create", message: approximateMessage, references: approximateIds }) } }] });
   };
   const approximatePlan = await planMotion(deepseekConfig, [{ role: "user", content: "生成目录中没有的骑行迎风动作" }], rig, signal);
@@ -367,18 +367,33 @@ try {
   await generateMotion(deepseekConfig, [...history, { role: "assistant", content: approximatePlan.message }], rig, approximateData, null, signal);
   for (const initialIds of [[], ["idle"], ["idle", "idle"], PRESETS.slice(0, 7).map((preset) => preset.id)]) {
     let selections = 0;
-    globalThis.fetch = async (_url, init) => {
-      const body = JSON.parse(init.body); selections++;
-      if (selections === 2) assert(body.messages.at(-1).content.includes("重新选择 2–6 个不同"));
-      return Response.json({ choices: [{ message: { content: JSON.stringify({ intent: "create", message: "选择两个互补动作", references: selections === 1 ? initialIds : ["idle", "walk"] }) } }] });
+    globalThis.fetch = async () => {
+      selections++;
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ intent: "create", message: "由模型决定参考数量", references: initialIds }) } }] });
     };
-    assert.deepEqual((await planMotion(deepseekConfig, history, rig, signal)).references, ["idle", "walk"]);
-    assert.equal(selections, 2, "insufficient, duplicate or excessive references must trigger one reselection");
+    assert.deepEqual((await planMotion(deepseekConfig, history, rig, signal)).references, [...new Set(initialIds)]);
+    assert.equal(selections, 1, "zero, one, duplicate or seven references are the model's choice");
   }
+  const tooManyIds = PRESETS.slice(0, 13).map((preset) => preset.id);
+  let narrowed = 0;
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body); narrowed++;
+    if (narrowed === 2) assert(body.messages.at(-1).content.includes("一次最多采样 12 个") && body.messages.at(-1).content.includes("references=[]"));
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ intent: "create", message: "收窄或改为直接生成", references: narrowed === 1 ? tooManyIds : [] }) } }] });
+  };
+  assert.deepEqual((await planMotion(deepseekConfig, history, rig, signal)).references, []);
+  assert.equal(narrowed, 2, "more than twelve references may be narrowed once, including down to none");
   let invalidSelections = 0;
-  globalThis.fetch = async () => { invalidSelections++; return Response.json({ choices: [{ message: { content: JSON.stringify({ intent: "create", message: "只有一个", references: ["idle"] }) } }] }); };
-  await assert.rejects(planMotion(deepseekConfig, history, rig, signal), /2–6 个不同预置动作/);
+  globalThis.fetch = async () => { invalidSelections++; return Response.json({ choices: [{ message: { content: JSON.stringify({ intent: "create", message: "仍然太多", references: tooManyIds }) } }] }); };
+  await assert.rejects(planMotion(deepseekConfig, history, rig, signal), /一次最多选择 12 个预置动作/);
   assert.equal(invalidSelections, 2, "reselection must stop after one retry");
+  globalThis.fetch = async (_url, init) => {
+    const payload = JSON.parse(JSON.parse(init.body).messages.at(-1).content);
+    assert.deepEqual(payload.referenceAnimations, []);
+    assert(payload.instruction.includes("不参考动作库"));
+    return Response.json({ choices: [{ message: { content: JSON.stringify(value) } }] });
+  };
+  await generateMotion(deepseekConfig, history, rig, [], null, signal);
   let ordinaryChatCalls = 0;
   globalThis.fetch = async () => { ordinaryChatCalls++; return Response.json({ choices: [{ message: { content: JSON.stringify({ intent: "chat", message: "这是一个动画概念问题", references: [] }) } }] }); };
   assert.deepEqual((await planMotion(deepseekConfig, [{ role: "user", content: "什么是四元数？" }], rig, signal)).references, []);

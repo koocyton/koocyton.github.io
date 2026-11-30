@@ -178,11 +178,14 @@ export default function AiSkeletalAnimationApp() {
         revision = { demonstration, userRequest: text };
         controller.signal.throwIfAborted();
         setPhase("正在把当前需求发给 AI 修改，不携带之前的对话…");
-      } else {
+      } else if (plan.references.length) {
         setSelectedRefs(plan.references); setPhase(`正在读取并发送 ${plan.references.length} 个参考动作的关键帧…`);
         refs = await referenceData(e, plan.references, controller.signal);
         refs.forEach((reference) => cache.set(reference.id, reference));
         controller.signal.throwIfAborted(); setPhase(`正在发送 ${refs.length} 个参考动作的骨架、位移和旋转数据，AI 正在制作新动画…`);
+      } else {
+        setSelectedRefs([]);
+        setPhase("AI 决定不参考动作库，正在把角色骨架发给 AI 直接制作…");
       }
       const execute = async (requests: Parameters<typeof localMotionQuery>[1]) => {
         setPhase("AI 需要更多判断，正在本地计算…");
@@ -281,7 +284,7 @@ export default function AiSkeletalAnimationApp() {
         </div> : <>
           <div className="aim-connection-summary"><span className="aim-model">{settings.model || "未设置模型"}</span><button onClick={() => setPanel("settings")}>{settings.apiKey ? "调整连接" : "配置 API Key"}<Icon name="chevron" size={13} /></button></div>
           <div className="aim-chat" aria-live="polite" aria-relevant="additions text">
-            {!messages.length && <div className="aim-welcome"><div className="aim-spark">✧</div><span className="aim-eyebrow">FROM WORDS TO MOTION</span><h1>想让角色<br />做些什么？</h1><p>描述一段新动作时，AI 会挑选 2–6 个相近参考并新建动画。若是在改当前演示，AI 会读取这份动画的核心数据后再修改。</p><div className="aim-suggestions">{SUGGESTIONS.map((text) => <button key={text} onClick={() => setInput(text)} disabled={activity}><Icon name="plus" size={15} />{text}</button>)}</div><div className="aim-flow">新创建或修改 <span>·</span> 读取核心数据 <span>·</span> 生成动作</div></div>}
+            {!messages.length && <div className="aim-welcome"><div className="aim-spark">✧</div><span className="aim-eyebrow">FROM WORDS TO MOTION</span><h1>想让角色<br />做些什么？</h1><p>描述一段新动作时，AI 自己决定要不要参考动作库、参考哪几个。不参考时，会按当前角色骨架直接制作。若是在改当前演示，AI 会读取这份动画的核心数据后再修改。</p><div className="aim-suggestions">{SUGGESTIONS.map((text) => <button key={text} onClick={() => setInput(text)} disabled={activity}><Icon name="plus" size={15} />{text}</button>)}</div><div className="aim-flow">新创建或修改 <span>·</span> 读取核心数据 <span>·</span> 生成动作</div></div>}
             {messages.map((m) => <div key={m.id} className={`aim-message ${m.role === "user" ? "is-user" : ""} ${m.error ? "is-error" : ""}`}><span className="aim-message-role">{m.role === "user" ? "你" : "MOTION AI"}</span><div>{m.content}</div>{Boolean(m.references?.length) && <div className="aim-reference-tags">{m.references!.map((id) => <span key={id}><Icon name="layers" size={12} />{PRESETS.find((p) => p.id === id)?.name}</span>)}</div>}{m.exchanges && <ExchangeTrace items={m.exchanges} onOpen={(title, text) => setBodyView({ title, text })} />}</div>)}
             {liveExchanges.length > 0 && <ExchangeTrace items={liveExchanges} onOpen={(title, text) => setBodyView({ title, text })} />}
             {phase && <div className="aim-progress" role="status"><span className="aim-spinner" />{phase}</div>}<div ref={chatEnd} />
