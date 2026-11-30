@@ -121,8 +121,8 @@ try {
   e.configure(base); e.useClip(e.originalClips[0]); e.time = 0.35; e.playing = false; e.loop = false;
   const references = await referenceData(e, ["idle", "walk"]);
   assert.equal(references.length, 2);
-  assert(references.every((r) => r.tracks.length === 17 && r.times.length >= 9));
-  assert(references.every((r) => r.tracks.every((t) => t.rotations.length === r.times.length * 4)));
+  assert(references.every((r) => r.tracks.length === 17 && r.times.length === 17 && r.frameCount === 17));
+  assert(references.every((r) => r.tracks.every((t) => t.rotations.length === 68 && t.positions.length === 51) && r.rootPositions.length === 51));
   assert.notDeepEqual(references[0].tracks, references[1].tracks);
   assert.equal(e.activeClip, e.originalClips[0]); assert.equal(e.settings, base); assert.equal(e.time, .35); assert.equal(e.playing, false); assert.equal(e.loop, false);
   const rig = rigContext(e), boneNames = rig.bones.map((b) => b.name);
@@ -168,17 +168,7 @@ try {
   assert.deepEqual(rounded.times, [0, .5, 1]); assert.equal(rounded.normalization.length, 2);
   const times17 = Array.from({ length: 17 }, (_, i) => i / 16);
   const shortQuats = Array.from({ length: 16 }, (_, i) => new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), i * .04).toArray());
-  const short = { name: "Arm", duration: 1, loop: false, times: times17, tracks: [{ bone: "Head", rotations: shortQuats.flat() }], rootPositions: Array.from({ length: 16 }, (_, i) => [i * .01, 0, 0]).flat() };
-  const shortRaw = JSON.stringify(short);
-  const aligned = validateAnimation(short, boneNames, 2, "Hips");
-  assert.equal(aligned.tracks[0].rotations.length, 68, "one missing quaternion frame is resampled onto the 17-frame timeline");
-  assert.equal(aligned.rootPositions.length, 51);
-  assert.deepEqual(aligned.tracks[0].rotations.slice(0, 4).map((n) => +n.toFixed(5)), shortQuats[0].map((n) => +n.toFixed(5)));
-  assert.deepEqual(aligned.tracks[0].rotations.slice(-4).map((n) => +n.toFixed(5)), shortQuats.at(-1).map((n) => +n.toFixed(5)));
-  assert.equal(aligned.normalization.filter((note) => note.includes("对齐")).length, 2);
-  assert.equal(JSON.stringify(short), shortRaw, "frame alignment must not mutate raw AI arrays");
-  assert.throws(() => validateAnimation({ ...short, tracks: [{ bone: "Head", rotations: shortQuats.flat().slice(0, 60) }] }, boneNames, 2, "Hips"), /旋转帧数不匹配/);
-  assert.throws(() => validateAnimation({ ...short, rootPositions: [], tracks: [{ bone: "Head", rotations: shortQuats.flat().concat([0, 0]) }] }, boneNames, 2, "Hips"), /旋转帧数不匹配/);
+  assert.throws(() => validateAnimation({ name: "Arm", duration: 1, loop: false, times: times17, tracks: [{ bone: "LeftUpperLeg", rotations: shortQuats.flat() }], rootPositions: [] }, boneNames, 2, "Hips"), /LeftUpperLeg 的旋转帧数不匹配：时间轴 17 帧，需要 68 个旋转数值，实际 64 个/);
   const missingEndpoints = { ...value, times: [.1, .5, .9], rootPositions: [0,1,0, .5,1,0, 1,1,0] };
   const untouched = JSON.stringify(missingEndpoints);
   const padded = validateAnimation(missingEndpoints, boneNames, 2, "Hips");
@@ -206,7 +196,7 @@ try {
     assert(Math.abs(positionSampler.evaluate(t)[0] - t) < 1e-6, "root position must use the same sampled timeline");
   }
   for (const patch of [
-    { duration: NaN }, { times: [0, .5, .5, 1] }, { times: [0, .25, .5, .75, 1] },
+    { duration: NaN }, { times: [0, .5, .5, 1] }, { times: [0, .5] },
     { times: [0, .7, .5] }, { times: [-.2, .5, 1] }, { times: [0, .5, 1.2] },
     { times: [0] }, { times: Array.from({ length: 2050 }, (_, i) => i / 2049) },
     { tracks: [{ bone: "fake", rotations: value.tracks[0].rotations }] },
@@ -239,6 +229,14 @@ try {
   assert.deepEqual(sent.motionDataContract, MOTION_DATA_CONTRACT);
   assert(sent.motionDataContract.coordinates.rotation.includes("[x,y,z,w]"));
   assert(sent.motionDataContract.referenceAnimations.tracks.includes("positions[3*i..3*i+2]"));
+  assert(sent.referenceAnimations.every((reference) => reference.frameCount === 17 && reference.tracks.every((track) => track.rotations.length === 68 && track.positions.length === 51)));
+  assert.deepEqual(sent.outputRequirements, { frameCount: 17, timesLength: 17, rotationsLength: 68, rootPositionsLength: [0, 51], rule: sent.outputRequirements.rule });
+  const motionSchema = calls[1].response_format.json_schema.schema;
+  assert.equal(motionSchema.properties.times.minItems, 17); assert.equal(motionSchema.properties.times.maxItems, 17);
+  assert.equal(motionSchema.properties.tracks.items.properties.rotations.minItems, 68);
+  assert.equal(motionSchema.properties.tracks.items.properties.rotations.maxItems, 68);
+  assert.deepEqual(motionSchema.properties.rootPositions.anyOf.map((branch) => branch.minItems), [0, 51]);
+  assert(calls[1].messages.at(-1).content.includes("68"));
   assert(sent.referenceAnimations[1].tracks.length === 17);
   assert(sent.targetRig.bones.length === 17); assert.equal(sent.currentAnimation, null);
   let wrappedRequests = 0;
@@ -288,7 +286,8 @@ try {
   await generateMotion(deepseekConfig, history, rig, references, null, signal, { error: repairError, animation: badOutput });
   const correction = JSON.parse(deepseekCalls[2].messages.at(-1).content).correction;
   assert.equal(correction.validationError, repairError); assert.deepEqual(correction.previousInvalidAnimation, badOutput);
-  assert(deepseekCalls[2].messages.some((message) => message.content.includes("固定 17 帧")));
+  assert(deepseekCalls[2].messages.some((message) => message.content.includes("恰好 17")));
+  assert(correction.instruction.includes("68"));
   const approximateIds = ["idle", "walk", "run", "jump", "wave", "punch"];
   const approximateMessage = "没有完整匹配的预置，将结合移动、重心变化和手臂姿态制作目标动作。";
   let approximatePlanCalls = 0;

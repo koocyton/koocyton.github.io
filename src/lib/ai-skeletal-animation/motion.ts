@@ -14,6 +14,8 @@ export type AnimationData = {
 // Significant digits preserve tiny imported units; fixed decimal places can
 // collapse a small character's offsets and motion into zeros.
 const round = (n: number) => Number(n.toPrecision(7));
+/** Shared by reference samples and the animation the model must return. */
+export const OUTPUT_FRAME_COUNT = 17;
 export const MOTION_DATA_CONTRACT = {
   format: "motion-lab-ai-animation", version: 1,
   coordinates: {
@@ -29,13 +31,13 @@ export const MOTION_DATA_CONTRACT = {
     lengths: "restPositionModel、lengthToParentModel、childSegmentsModel 的 length/direction 使用模型空间。boneLengthModel 仅在恰有一条直接子骨骼连线时给出；分叉或末端为 null，不凭空猜测长度。",
   },
   referenceAnimations: {
-    duration: "秒；times 是共用的秒制时间轴，0 到 duration，frameCount = times.length。",
-    sampling: "由当前角色重定向后的真实预置动画按 bakedFPS 烘焙，再按 times 采样。sampledFPS 是参考采样率，不是原资源帧率，也不是返回新动画的时长。",
+    duration: "秒；times 是共用的秒制时间轴，0 到 duration，frameCount = times.length。参考和返回都固定 17 帧。",
+    sampling: "由当前角色重定向后的真实预置动画按 bakedFPS 烘焙，再采样为恰好 17 帧：times[i] = duration * i / 16，末帧等于 duration。因此每条 rotations 恰好 68 个数，positions 与 rootPositions 恰好 51 个数。sampledFPS 是该参考的采样率，不是返回动画要抄的数组长度以外的另一套帧数。",
     tracks: "每项包含 bone、rotations 和 positions：rotations[4*i..4*i+3] 与 positions[3*i..3*i+2] 都对应 times[i]。旋转插值用四元数 SLERP，位置插值用线性插值。",
     rootMotion: "rootPositions 是 rootBone 的绝对局部坐标；rootMotion.displacements 是各帧减去首帧坐标，netDisplacement 是末帧减首帧，pathLength 是采样路径累计长度，三者都在根骨骼父节点局部空间。enabled 表示保留源轨迹，不保证每个动作存在水平位移。",
   },
   output: {
-    fields: "只返回 {name,duration,loop,times,tracks:[{bone,rotations}],rootPositions}。先确定新时长，再输出17帧公共时间轴；每条旋转为68个数，根位置为空或51个数。",
+    fields: "只返回 {name,duration,loop,times,tracks:[{bone,rotations}],rootPositions}。times 必须恰好 17 个数，每条 rotations 必须恰好 68 个数，rootPositions 必须为 0 或 51 个数。参考数据已经是这个长度；返回时按新 duration 重写时间值，不能少最后一帧变成 16 帧或 64 个数。",
     constraints: "保持骨长与默认缩放。仅 rootBone 可以平移；其他骨骼保留默认局部位置，不输出缩放轨道。无需根移动时 rootPositions=[]；需要移动时返回绝对局部坐标，不要把 displacements 直接当作 rootPositions。",
     application: "客户端校验后创建新的 Three.js AnimationClip，加入当前角色动画列表；导出 GLB 时保留原动画并追加新动画。",
   },
@@ -124,8 +126,8 @@ export async function referenceData(engine: MotionEngine, ids: string[], signal?
       const settings: MotionSettings = { ...previous.settings, preset: id, duration: preset.duration, speed: 1, strength: 1, mirror: false, keys: [], rootMotion: true, fps: 30 };
       engine.configure(settings);
       const clip = engine.bake(preset.name);
-      const count = Math.min(24, Math.max(8, Math.ceil(clip.duration * 6)));
-      const times = Array.from({ length: count + 1 }, (_, i) => i === count ? clip.duration : round(i / count * clip.duration));
+      const intervals = OUTPUT_FRAME_COUNT - 1;
+      const times = Array.from({ length: OUTPUT_FRAME_COUNT }, (_, i) => i === intervals ? clip.duration : round(i / intervals * clip.duration));
       const sample = (track: T.KeyframeTrack, size: number) => {
         const interpolant = (track as T.KeyframeTrack & { createInterpolant(): T.Interpolant }).createInterpolant();
         return times.flatMap((t) => Array.from(interpolant.evaluate(t)).slice(0, size).map(round));
@@ -143,7 +145,7 @@ export async function referenceData(engine: MotionEngine, ids: string[], signal?
         id, name: preset.name, category: preset.category, description: preset.description,
         mode: preset.mode, sourceClip: preset.clip,
         duration: clip.duration, loop: preset.mode === "loop", times, frameCount: times.length,
-        sampling: { bakedFPS: settings.fps, sampledFPS: count / clip.duration, includesEndpoints: true },
+        sampling: { bakedFPS: settings.fps, sampledFPS: intervals / clip.duration, frameCount: OUTPUT_FRAME_COUNT, includesEndpoints: true },
         tracks: clip.tracks.filter((t) => t.name.endsWith(".quaternion") && chosen.has(t.name.slice(0, -11))).map((t) => {
           const bone = t.name.slice(0, -11), positions = clip.tracks.find((track) => track.name === `${bone}.position`)!;
           return { bone, rotations: sample(t, 4), positions: sample(positions, 3) };
@@ -186,30 +188,12 @@ export function validateAnimation(value: unknown, boneNames: string[], height: n
   }
   if (times.some((t, i) => t < 0 || t > d.duration || (i > 0 && t <= times[i - 1]))) fail(`时间必须递增且位于 0–${d.duration} 秒内（首帧 ${times[0]} 秒，末帧 ${times.at(-1)} 秒）`);
   if (!Array.isArray(d.tracks) || !d.tracks.length || d.tracks.length > Math.min(256, boneNames.length)) fail("骨骼轨道数量不正确");
-  // One missing or extra sample is a common model off-by-one. Spread the
-  // complete samples across the same timeline instead of discarding the clip.
-  const resample = (values: number[], width: number) => {
-    if (values.length % width !== 0) return null;
-    const frames = values.length / width;
-    if (frames < 1 || Math.abs(frames - times.length) !== 1) return null;
-    const end = times[times.length - 1];
-    const sourceTimes = frames === 1 ? [times[0], end] : Array.from({ length: frames }, (_, i) => times[0] + (end - times[0]) * i / (frames - 1));
-    const sourceValues = frames === 1 ? values.concat(values) : values;
-    const Track = width === 4 ? T.QuaternionKeyframeTrack : T.VectorKeyframeTrack;
-    const interpolant = (new Track("component", sourceTimes, sourceValues) as T.KeyframeTrack & { createInterpolant(): T.Interpolant }).createInterpolant();
-    return times.flatMap((t) => Array.from(interpolant.evaluate(t)).slice(0, width));
-  };
   const seen = new Set<string>();
   const tracks = d.tracks.map((track) => {
     if (!track || !boneNames.includes(track.bone) || seen.has(track.bone)) fail("存在未知或重复骨骼");
     seen.add(track.bone);
-    let rotations = numbers(track.rotations, "四元数").slice();
-    if (rotations.length !== times.length * 4) {
-      const aligned = resample(rotations, 4);
-      if (!aligned) fail(`${track.bone} 的旋转帧数不匹配：时间轴 ${times.length} 帧，需要 ${times.length * 4} 个旋转数值，实际 ${rotations.length} 个`);
-      normalization.push(`已将 ${track.bone} 的旋转从 ${rotations.length / 4} 帧对齐到 ${times.length} 帧`);
-      rotations = aligned;
-    }
+    const rotations = numbers(track.rotations, "四元数").slice();
+    if (rotations.length !== times.length * 4) fail(`${track.bone} 的旋转帧数不匹配：时间轴 ${times.length} 帧，需要 ${times.length * 4} 个旋转数值，实际 ${rotations.length} 个`);
     for (let i = 0; i < rotations.length; i += 4) {
       const q = new T.Quaternion().fromArray(rotations, i);
       if (q.length() < 0.25 || q.length() > 4) fail("存在零四元数或异常旋转");
@@ -221,12 +205,7 @@ export function validateAnimation(value: unknown, boneNames: string[], height: n
   });
   let positions = numbers(d.rootPositions, "根位移").slice();
   if (positions.length && (!rootBone || !boneNames.includes(rootBone))) fail("当前骨架未指定根骨骼，不能应用根位移");
-  if (positions.length && positions.length !== times.length * 3) {
-    const aligned = resample(positions, 3);
-    if (!aligned) fail(`根位移帧数不匹配：时间轴 ${times.length} 帧，需要 ${times.length * 3} 个位移数值，实际 ${positions.length} 个`);
-    normalization.push(`已将根位移从 ${positions.length / 3} 帧对齐到 ${times.length} 帧`);
-    positions = aligned;
-  }
+  if (positions.length && positions.length !== times.length * 3) fail(`根位移帧数不匹配：时间轴 ${times.length} 帧，需要 ${times.length * 3} 个位移数值，实际 ${positions.length} 个`);
   if (positions.some((p, i) => Math.abs(p - rootOrigin[i % 3]) > Math.max(height * 5, 0.01))) fail("根位移超出模型尺度");
   // Match standard track extrapolation: hold the nearest authored pose outside
   // its key range. Pad all tracks together after validating their original size.
