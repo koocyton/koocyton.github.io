@@ -134,6 +134,46 @@ export function rigContext(engine: MotionEngine) {
     }),
   };
 }
+function sampleCore(engine: MotionEngine, clip: T.AnimationClip, settings: MotionSettings, identity: { id: string; name: string; category: string; description: string; mode: "loop" | "once" | "hold"; sourceClip: string }) {
+  const chosen = new Set(Object.values(settings.mapping));
+  if (!chosen.size) engine.bones.slice(0, 32).forEach((bone) => chosen.add(bone.name));
+  const intervals = OUTPUT_FRAME_COUNT - 1;
+  const times = Array.from({ length: OUTPUT_FRAME_COUNT }, (_, i) => i === intervals ? clip.duration : round(i / intervals * clip.duration));
+  const sample = (track: T.KeyframeTrack, size: number) => {
+    const interpolant = (track as T.KeyframeTrack & { createInterpolant(): T.Interpolant }).createInterpolant();
+    return times.flatMap((t) => Array.from(interpolant.evaluate(t)).slice(0, size).map(round));
+  };
+  const roleByBone = new Map(Object.entries(settings.mapping).flatMap(([role, name]) => name ? [[name, role] as const] : []));
+  const roleOrder = new Map(ROLES.map(([role], index) => [role, index]));
+  const rootPositions = clip.tracks.filter((t) => t.name === `${settings.mapping.hips}.position`).flatMap((t) => sample(t, 3));
+  const rootVectors = times.flatMap((_, i) => rootPositions.length ? [new T.Vector3().fromArray(rootPositions, i * 3)] : []);
+  const start = rootVectors[0];
+  const tracks = clip.tracks.filter((t) => t.name.endsWith(".quaternion") && chosen.has(t.name.slice(0, -11))).map((t) => {
+    const bone = t.name.slice(0, -11), positions = clip.tracks.find((track) => track.name === `${bone}.position`)!;
+    const node = engine.bones.find((item) => item.name === bone);
+    const role = roleByBone.get(bone) ?? null;
+    const restRotation = node ? engine.restTransform(node).rotation.map(round) : [0, 0, 0, 1];
+    const rotations = sample(t, 4);
+    return {
+      bone, role, part: role ? PART_NAMES[role] ?? role : bone, region: bodyRegion(role),
+      parent: node?.parent && engine.bones.includes(node.parent as T.Bone) ? node.parent.name : null,
+      restRotation, rotations, ...gestureFromRest(restRotation, rotations), positions: sample(positions, 3),
+    };
+  }).sort((a, b) => (roleOrder.get(a.role ?? "") ?? 100) - (roleOrder.get(b.role ?? "") ?? 100));
+  return {
+    ...identity,
+    duration: clip.duration, loop: identity.mode === "loop", times, frameCount: times.length,
+    sampling: { bakedFPS: settings.fps, sampledFPS: intervals / clip.duration, frameCount: OUTPUT_FRAME_COUNT, includesEndpoints: true },
+    partMotion: tracks.map(({ role, part, region, bone, maxDegreesFromRest }) => ({ role, part, region, bone, maxDegreesFromRest })),
+    tracks, rootPositions,
+    rootMotion: {
+      enabled: settings.rootMotion, space: "root-parent-local", rootBone: settings.mapping.hips ?? null,
+      displacements: rootVectors.flatMap((p) => p.clone().sub(start).toArray().map(round)),
+      netDisplacement: start ? rootVectors.at(-1)!.clone().sub(start).toArray().map(round) : null,
+      pathLength: start ? round(rootVectors.slice(1).reduce((sum, p, i) => sum + p.distanceTo(rootVectors[i]), 0)) : null,
+    },
+  };
+}
 /** Bake the same retargeted presets used in 51, then sample a small reference. */
 export async function referenceData(engine: MotionEngine, ids: string[], signal?: AbortSignal) {
   // Load before changing playback. Cancellation never leaves a different pose active.
@@ -143,52 +183,13 @@ export async function referenceData(engine: MotionEngine, ids: string[], signal?
   }
   signal?.throwIfAborted();
   const previous = { settings: engine.settings!, clip: engine.activeClip, time: engine.time, playing: engine.playing, loop: engine.loop };
-  const chosen = new Set(Object.values(previous.settings.mapping));
-  if (!chosen.size) engine.bones.slice(0, 32).forEach((b) => chosen.add(b.name));
   try {
     return ids.map((id) => {
       const preset = PRESETS.find((p) => p.id === id)!;
       engine.useClip(null);
       const settings: MotionSettings = { ...previous.settings, preset: id, duration: preset.duration, speed: 1, strength: 1, mirror: false, keys: [], rootMotion: true, fps: 30 };
       engine.configure(settings);
-      const clip = engine.bake(preset.name);
-      const intervals = OUTPUT_FRAME_COUNT - 1;
-      const times = Array.from({ length: OUTPUT_FRAME_COUNT }, (_, i) => i === intervals ? clip.duration : round(i / intervals * clip.duration));
-      const sample = (track: T.KeyframeTrack, size: number) => {
-        const interpolant = (track as T.KeyframeTrack & { createInterpolant(): T.Interpolant }).createInterpolant();
-        return times.flatMap((t) => Array.from(interpolant.evaluate(t)).slice(0, size).map(round));
-      };
-      const roleByBone = new Map(Object.entries(settings.mapping).flatMap(([role, name]) => name ? [[name, role] as const] : []));
-      const roleOrder = new Map(ROLES.map(([role], index) => [role, index]));
-      const rootPositions = clip.tracks.filter((t) => t.name === `${settings.mapping.hips}.position`).flatMap((t) => sample(t, 3));
-      const rootVectors = times.flatMap((_, i) => rootPositions.length ? [new T.Vector3().fromArray(rootPositions, i * 3)] : []);
-      const start = rootVectors[0];
-      const rootMotion = {
-        enabled: true, space: "root-parent-local", rootBone: settings.mapping.hips ?? null,
-        displacements: rootVectors.flatMap((p) => p.clone().sub(start).toArray().map(round)),
-        netDisplacement: start ? rootVectors.at(-1)!.clone().sub(start).toArray().map(round) : null,
-        pathLength: start ? round(rootVectors.slice(1).reduce((sum, p, i) => sum + p.distanceTo(rootVectors[i]), 0)) : null,
-      };
-      const tracks = clip.tracks.filter((t) => t.name.endsWith(".quaternion") && chosen.has(t.name.slice(0, -11))).map((t) => {
-        const bone = t.name.slice(0, -11), positions = clip.tracks.find((track) => track.name === `${bone}.position`)!;
-        const node = engine.bones.find((item) => item.name === bone);
-        const role = roleByBone.get(bone) ?? null;
-        const restRotation = node ? engine.restTransform(node).rotation.map(round) : [0, 0, 0, 1];
-        const rotations = sample(t, 4);
-        return {
-          bone, role, part: role ? PART_NAMES[role] ?? role : bone, region: bodyRegion(role),
-          parent: node?.parent && engine.bones.includes(node.parent as T.Bone) ? node.parent.name : null,
-          restRotation, rotations, ...gestureFromRest(restRotation, rotations), positions: sample(positions, 3),
-        };
-      }).sort((a, b) => (roleOrder.get(a.role ?? "") ?? 100) - (roleOrder.get(b.role ?? "") ?? 100));
-      return {
-        id, name: preset.name, category: preset.category, description: preset.description,
-        mode: preset.mode, sourceClip: preset.clip,
-        duration: clip.duration, loop: preset.mode === "loop", times, frameCount: times.length,
-        sampling: { bakedFPS: settings.fps, sampledFPS: intervals / clip.duration, frameCount: OUTPUT_FRAME_COUNT, includesEndpoints: true },
-        partMotion: tracks.map(({ role, part, region, bone, maxDegreesFromRest }) => ({ role, part, region, bone, maxDegreesFromRest })),
-        tracks, rootPositions, rootMotion,
-      };
+      return sampleCore(engine, engine.bake(preset.name), settings, { id, name: preset.name, category: preset.category, description: preset.description, mode: preset.mode, sourceClip: preset.clip });
     });
   } finally {
     engine.useClip(previous.clip);
@@ -197,6 +198,24 @@ export async function referenceData(engine: MotionEngine, ids: string[], signal?
     engine.playing = previous.playing;
     engine.loop = previous.loop;
   }
+}
+/** Sample the animation currently playing in the viewport, without changing which clip is selected. */
+export function demonstrationData(engine: MotionEngine) {
+  if (!engine.settings || !engine.bones.length) throw Error("当前没有可修改的演示动画。请先播放一个预置、模型原有动画或已生成的动画。");
+  const preset = PRESETS.find((item) => item.id === engine.settings!.preset);
+  const clip = engine.activeClip as GameClip | null;
+  const meta = clip?.gameMetadata;
+  const name = meta?.name || clip?.name || preset?.name || "当前演示";
+  const baked = engine.bake(name) as GameClip;
+  const sampled = sampleCore(engine, baked, engine.settings, {
+    id: clip ? "current-demonstration" : engine.settings.preset,
+    name, category: clip ? "当前演示" : preset?.category ?? "当前演示",
+    description: clip ? "用户当前正在预览的动画。" : preset?.description ?? "用户当前正在预览的动画。",
+    mode: meta?.mode ?? (engine.loop ? "loop" : "once"),
+    sourceClip: meta?.sourceClip || clip?.name || preset?.clip || name,
+  });
+  sampled.rootMotion.enabled = Boolean(baked.gameMetadata?.rootMotion);
+  return sampled;
 }
 function fail(message: string): never { throw new Error(`AI 动画数据无效：${message}`); }
 function numbers(value: unknown, label: string): number[] {
