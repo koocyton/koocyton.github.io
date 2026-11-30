@@ -23,7 +23,7 @@ try {
   }
   const load = (name) => import(pathToFileURL(path.join(temporary, name + ".mjs")));
   const { MOTION_DATA_CONTRACT, validateAnimation, animationClip, referenceData, rigContext } = await load("ai-skeletal-animation/motion");
-  const { completionsUrl, modelsUrl, isDeepSeek, listModels, planMotion, generateMotion } = await load("ai-skeletal-animation/api");
+  const { completionsUrl, modelsUrl, isDeepSeek, targetAddressSpace, listModels, planMotion, generateMotion } = await load("ai-skeletal-animation/api");
   const { parseAnimationJson } = await load("ai-skeletal-animation/response");
   const wrapped = { name: 'brace } [ and escaped "quote"', times: [0,1], nested: { text: "test" } };
   for (const content of [JSON.stringify(wrapped), `\uFEFF${JSON.stringify(wrapped)}\n`, `\`\`\`json\n${JSON.stringify(wrapped)}\n\`\`\``, `结果如下：\n${JSON.stringify(wrapped)}\n以上是结果。`, `<think>分析 {"unused":true}</think>\n${JSON.stringify(wrapped)}`]) assert.deepEqual(parseAnimationJson(content), wrapped);
@@ -52,11 +52,21 @@ try {
   assert.equal(isDeepSeek("https://api.deepseek.com"), true);
   assert.equal(isDeepSeek("https://api.deepseek.com.example.com"), false);
   assert.equal(isDeepSeek("https://api.openai.com/v1"), false);
+  assert.equal(targetAddressSpace("http://127.0.0.1:3000/v1/chat/completions"), "loopback");
+  assert.equal(targetAddressSpace("http://localhost:8787/v1/models"), "loopback");
+  assert.equal(targetAddressSpace("http://[::1]:3000/v1/models"), "loopback");
+  assert.equal(targetAddressSpace("http://192.168.1.8:8787/v1/models"), "local");
+  assert.equal(targetAddressSpace("http://10.1.2.3/v1"), "local");
+  assert.equal(targetAddressSpace("https://api.openai.com/v1/models"), undefined);
+  assert.equal(targetAddressSpace("https://127.0.0.1.example.com/v1"), undefined);
+  assert.equal(targetAddressSpace("https://fdroid.example.com/v1"), undefined);
+  assert.equal(targetAddressSpace("http://[fd12::1]/v1"), "local");
   const modelSettings = { baseUrl: "https://example.com/v1", apiKey: "test-key" };
   globalThis.fetch = async (url, init) => {
     assert.equal(url, "https://example.com/v1/models");
     assert.equal(init.method, "GET"); assert.equal(init.headers.Authorization, "Bearer test-key");
     assert.equal(init.cache, "no-store"); assert.equal(init.headers["Content-Type"], undefined);
+    assert.equal(init.targetAddressSpace, undefined);
     return Response.json({ data: [{ id: "z-model" }, { id: "a-model" }, { id: "a-model" }, {}, null, { id: " " }] });
   };
   assert.deepEqual(await listModels(modelSettings, new AbortController().signal), ["a-model", "z-model"]);
@@ -68,6 +78,25 @@ try {
   await assert.rejects(listModels(modelSettings, new AbortController().signal), (error) => error.message.includes("401") && !error.message.includes("test-key"));
   globalThis.fetch = async () => { throw new TypeError("network"); };
   await assert.rejects(listModels(modelSettings, new AbortController().signal), /跨域/);
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, "http://127.0.0.1:3000/v1/models");
+    assert.equal(init.targetAddressSpace, "loopback");
+    assert.equal(init.headers.Authorization, undefined);
+    return Response.json({ data: [{ id: "gpt-5.6-sol" }] });
+  };
+  assert.deepEqual(await listModels({ baseUrl: "http://127.0.0.1:3000/v1", apiKey: "" }, new AbortController().signal), ["gpt-5.6-sol"]);
+  globalThis.fetch = async () => { throw new Error("Failed to fetch"); };
+  await assert.rejects(listModels({ baseUrl: "http://127.0.0.1:3000/v1", apiKey: "" }, new AbortController().signal), /回环/);
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, "http://127.0.0.1:3000/v1/chat/completions");
+    assert.equal(init.method, "POST");
+    assert.equal(init.targetAddressSpace, "loopback");
+    assert.equal(JSON.parse(init.body).model, "gpt-5.6-sol");
+    return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ intent: "chat", message: "已连通本机转发", references: [] }) } }] });
+  };
+  const loopbackPlan = await planMotion({ baseUrl: "http://127.0.0.1:3000/v1", apiKey: "", model: "gpt-5.6-sol" }, [{ role: "user", content: "你好" }], { bones: [] }, new AbortController().signal);
+  assert.equal(loopbackPlan.intent, "chat");
+  assert.equal(loopbackPlan.references.length, 0);
   const modelAbort = new AbortController();
   globalThis.fetch = async (_url, init) => new Promise((_resolve, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason), { once: true }));
   const pendingModels = listModels(modelSettings, modelAbort.signal); modelAbort.abort();
@@ -183,6 +212,7 @@ try {
   globalThis.fetch = async (url, init) => {
     const body = JSON.parse(init.body); calls.push(body);
     assert.equal(init.headers.Authorization, "Bearer test-key");
+    assert.equal(init.targetAddressSpace, undefined);
     assert.equal(body.response_format.json_schema.strict, true);
     return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify(calls.length === 1 ? { intent: "generate", message: "参考待机与行走", references: ["idle", "walk"] } : value) } }] });
   };

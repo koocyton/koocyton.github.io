@@ -30,6 +30,30 @@ export function modelsUrl(base: string) {
 export function isDeepSeek(base: string) {
   return new URL(completionsUrl(base)).hostname === "api.deepseek.com";
 }
+/** Address space for Chrome Local Network Access. Public HTTPS pages cannot call http://127.0.0.1 unless fetch declares it. */
+export function targetAddressSpace(endpoint: string): "loopback" | "local" | undefined {
+  let host: string;
+  try { host = new URL(endpoint).hostname.toLowerCase(); } catch { return undefined; }
+  if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
+  if (host === "localhost" || host.endsWith(".localhost") || host === "::1" || /^127(?:\.\d{1,3}){3}$/.test(host)) return "loopback";
+  if (host.endsWith(".local") || /^fe[89ab][0-9a-f]*:/i.test(host) || /^f[cd][0-9a-f]*:/i.test(host)) return "local";
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!match || match.slice(1).some((part) => Number(part) > 255)) return undefined;
+  const a = Number(match[1]), b = Number(match[2]);
+  if (a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254)) return "local";
+  return undefined;
+}
+function networkFetchInit(endpoint: string): RequestInit {
+  const space = targetAddressSpace(endpoint);
+  return space ? { targetAddressSpace: space } as RequestInit : {};
+}
+function fetchFailure(error: unknown, endpoint: string, fallback: string) {
+  const message = error instanceof Error ? error.message : "";
+  const failed = error instanceof TypeError || error instanceof Error && /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?)$/i.test(message);
+  if (!failed) return null;
+  if (targetAddressSpace(endpoint)) return Error("无法连接本机转发服务。请确认转发程序已启动；如果网页来自其他网站，请在浏览器站点设置中允许访问回环或本地网络。");
+  return Error(fallback);
+}
 function responseError(response: Response, body: unknown, key: string, endpoint: string, label: string) {
   const error = body && typeof body === "object" && "error" in body ? body.error : null;
   const message = error && typeof error === "object" && "message" in error ? error.message : null;
@@ -52,6 +76,7 @@ export async function listModels(settings: Pick<ApiSettings, "baseUrl" | "apiKey
   const timeout = setTimeout(() => controller.abort(new Error("模型列表请求超过 30 分钟，请重试。")), API_TIMEOUT_MS);
   try {
     const response = await fetch(url, {
+      ...networkFetchInit(url),
       method: "GET", signal: controller.signal, cache: "no-store",
       headers: settings.apiKey.trim() ? { Authorization: `Bearer ${settings.apiKey.trim()}` } : {},
     });
@@ -67,7 +92,8 @@ export async function listModels(settings: Pick<ApiSettings, "baseUrl" | "apiKey
     return [...new Set(ids)].sort((a, b) => a.localeCompare(b));
   } catch (error) {
     if (controller.signal.aborted) throw controller.signal.reason ?? new DOMException("已取消", "AbortError");
-    if (error instanceof TypeError) throw Error("模型列表连接失败，请检查网络或代理的 GET /v1/models 跨域配置；仍可手动填写模型名。");
+    const failed = fetchFailure(error, url, "模型列表连接失败，请检查网络或代理的 GET /v1/models 跨域配置；仍可手动填写模型名。");
+    if (failed) throw failed;
     throw error;
   } finally { clearTimeout(timeout); signal.removeEventListener("abort", cancel); }
 }
@@ -88,6 +114,7 @@ async function completion(settings: ApiSettings, messages: {role: string; conten
   const timeout = setTimeout(() => controller.abort(new Error("请求超过 30 分钟，请重试或减少动作复杂度。")), API_TIMEOUT_MS);
   try {
     const response = await fetch(endpoint, {
+      ...networkFetchInit(endpoint),
       method: "POST", signal: controller.signal,
       headers: { "Content-Type": "application/json", ...(settings.apiKey.trim() ? { Authorization: `Bearer ${settings.apiKey.trim()}` } : {}) },
       body: JSON.stringify({
@@ -132,7 +159,8 @@ async function completion(settings: ApiSettings, messages: {role: string; conten
     }
   } catch (error) {
     if (controller.signal.aborted) throw controller.signal.reason ?? new DOMException("已取消", "AbortError");
-    if (error instanceof TypeError) throw Error("无法连接 API。请检查网络、HTTPS 与跨域配置；可在设置中使用自己的代理地址。浏览器不能通过 no-cors 读取 API 返回结果。");
+    const failed = fetchFailure(error, endpoint, "无法连接 API。请检查网络、HTTPS 与跨域配置；可在设置中使用自己的代理地址。浏览器不能通过 no-cors 读取 API 返回结果。");
+    if (failed) throw failed;
     throw error;
   } finally { clearTimeout(timeout); signal.removeEventListener("abort", cancel); }
 }
