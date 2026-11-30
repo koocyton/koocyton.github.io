@@ -166,6 +166,19 @@ try {
   assert.equal(value.tracks[0].rotations[3], 2, "validation must not mutate API output");
   const rounded = validateAnimation({ ...value, times: [-0.00001, .5, 1.0001] }, boneNames, 2, "Hips");
   assert.deepEqual(rounded.times, [0, .5, 1]); assert.equal(rounded.normalization.length, 2);
+  const times17 = Array.from({ length: 17 }, (_, i) => i / 16);
+  const shortQuats = Array.from({ length: 16 }, (_, i) => new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), i * .04).toArray());
+  const short = { name: "Arm", duration: 1, loop: false, times: times17, tracks: [{ bone: "Head", rotations: shortQuats.flat() }], rootPositions: Array.from({ length: 16 }, (_, i) => [i * .01, 0, 0]).flat() };
+  const shortRaw = JSON.stringify(short);
+  const aligned = validateAnimation(short, boneNames, 2, "Hips");
+  assert.equal(aligned.tracks[0].rotations.length, 68, "one missing quaternion frame is resampled onto the 17-frame timeline");
+  assert.equal(aligned.rootPositions.length, 51);
+  assert.deepEqual(aligned.tracks[0].rotations.slice(0, 4).map((n) => +n.toFixed(5)), shortQuats[0].map((n) => +n.toFixed(5)));
+  assert.deepEqual(aligned.tracks[0].rotations.slice(-4).map((n) => +n.toFixed(5)), shortQuats.at(-1).map((n) => +n.toFixed(5)));
+  assert.equal(aligned.normalization.filter((note) => note.includes("对齐")).length, 2);
+  assert.equal(JSON.stringify(short), shortRaw, "frame alignment must not mutate raw AI arrays");
+  assert.throws(() => validateAnimation({ ...short, tracks: [{ bone: "Head", rotations: shortQuats.flat().slice(0, 60) }] }, boneNames, 2, "Hips"), /旋转帧数不匹配/);
+  assert.throws(() => validateAnimation({ ...short, rootPositions: [], tracks: [{ bone: "Head", rotations: shortQuats.flat().concat([0, 0]) }] }, boneNames, 2, "Hips"), /旋转帧数不匹配/);
   const missingEndpoints = { ...value, times: [.1, .5, .9], rootPositions: [0,1,0, .5,1,0, 1,1,0] };
   const untouched = JSON.stringify(missingEndpoints);
   const padded = validateAnimation(missingEndpoints, boneNames, 2, "Hips");
@@ -193,7 +206,7 @@ try {
     assert(Math.abs(positionSampler.evaluate(t)[0] - t) < 1e-6, "root position must use the same sampled timeline");
   }
   for (const patch of [
-    { duration: NaN }, { times: [0, .5, .5, 1] }, { times: [0, .5] },
+    { duration: NaN }, { times: [0, .5, .5, 1] }, { times: [0, .25, .5, .75, 1] },
     { times: [0, .7, .5] }, { times: [-.2, .5, 1] }, { times: [0, .5, 1.2] },
     { times: [0] }, { times: Array.from({ length: 2050 }, (_, i) => i / 2049) },
     { tracks: [{ bone: "fake", rotations: value.tracks[0].rotations }] },

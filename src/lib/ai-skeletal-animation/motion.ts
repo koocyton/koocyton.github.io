@@ -186,12 +186,30 @@ export function validateAnimation(value: unknown, boneNames: string[], height: n
   }
   if (times.some((t, i) => t < 0 || t > d.duration || (i > 0 && t <= times[i - 1]))) fail(`时间必须递增且位于 0–${d.duration} 秒内（首帧 ${times[0]} 秒，末帧 ${times.at(-1)} 秒）`);
   if (!Array.isArray(d.tracks) || !d.tracks.length || d.tracks.length > Math.min(256, boneNames.length)) fail("骨骼轨道数量不正确");
+  // One missing or extra sample is a common model off-by-one. Spread the
+  // complete samples across the same timeline instead of discarding the clip.
+  const resample = (values: number[], width: number) => {
+    if (values.length % width !== 0) return null;
+    const frames = values.length / width;
+    if (frames < 1 || Math.abs(frames - times.length) !== 1) return null;
+    const end = times[times.length - 1];
+    const sourceTimes = frames === 1 ? [times[0], end] : Array.from({ length: frames }, (_, i) => times[0] + (end - times[0]) * i / (frames - 1));
+    const sourceValues = frames === 1 ? values.concat(values) : values;
+    const Track = width === 4 ? T.QuaternionKeyframeTrack : T.VectorKeyframeTrack;
+    const interpolant = (new Track("component", sourceTimes, sourceValues) as T.KeyframeTrack & { createInterpolant(): T.Interpolant }).createInterpolant();
+    return times.flatMap((t) => Array.from(interpolant.evaluate(t)).slice(0, width));
+  };
   const seen = new Set<string>();
   const tracks = d.tracks.map((track) => {
     if (!track || !boneNames.includes(track.bone) || seen.has(track.bone)) fail("存在未知或重复骨骼");
     seen.add(track.bone);
-    const rotations = numbers(track.rotations, "四元数").slice();
-    if (rotations.length !== times.length * 4) fail(`${track.bone} 的旋转帧数不匹配：时间轴 ${times.length} 帧，需要 ${times.length * 4} 个旋转数值，实际 ${rotations.length} 个`);
+    let rotations = numbers(track.rotations, "四元数").slice();
+    if (rotations.length !== times.length * 4) {
+      const aligned = resample(rotations, 4);
+      if (!aligned) fail(`${track.bone} 的旋转帧数不匹配：时间轴 ${times.length} 帧，需要 ${times.length * 4} 个旋转数值，实际 ${rotations.length} 个`);
+      normalization.push(`已将 ${track.bone} 的旋转从 ${rotations.length / 4} 帧对齐到 ${times.length} 帧`);
+      rotations = aligned;
+    }
     for (let i = 0; i < rotations.length; i += 4) {
       const q = new T.Quaternion().fromArray(rotations, i);
       if (q.length() < 0.25 || q.length() > 4) fail("存在零四元数或异常旋转");
@@ -203,7 +221,12 @@ export function validateAnimation(value: unknown, boneNames: string[], height: n
   });
   let positions = numbers(d.rootPositions, "根位移").slice();
   if (positions.length && (!rootBone || !boneNames.includes(rootBone))) fail("当前骨架未指定根骨骼，不能应用根位移");
-  if (positions.length && positions.length !== times.length * 3) fail(`根位移帧数不匹配：时间轴 ${times.length} 帧，需要 ${times.length * 3} 个位移数值，实际 ${positions.length} 个`);
+  if (positions.length && positions.length !== times.length * 3) {
+    const aligned = resample(positions, 3);
+    if (!aligned) fail(`根位移帧数不匹配：时间轴 ${times.length} 帧，需要 ${times.length * 3} 个位移数值，实际 ${positions.length} 个`);
+    normalization.push(`已将根位移从 ${positions.length / 3} 帧对齐到 ${times.length} 帧`);
+    positions = aligned;
+  }
   if (positions.some((p, i) => Math.abs(p - rootOrigin[i % 3]) > Math.max(height * 5, 0.01))) fail("根位移超出模型尺度");
   // Match standard track extrapolation: hold the nearest authored pose outside
   // its key range. Pad all tracks together after validating their original size.
