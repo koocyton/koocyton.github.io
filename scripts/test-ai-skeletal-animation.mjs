@@ -336,6 +336,7 @@ try {
     assert(payload.targetRig.bones.every((bone) => Array.isArray(bone.childSegmentsModel)));
     assert(body.messages.some((message) => message.role === "assistant" && message.content === approximateMessage));
     assert(body.messages.some((message) => message.content.includes("不要对全部四元数求平均")));
+    assert(body.messages.some((message) => message.content.includes("与 motionDataContract、outputRequirements 冲突时以合同为准")));
     assert(body.messages.some((message) => message.content.includes("不能拉长或缩短骨段")));
     assert(payload.instruction.includes("不能拉伸骨长"));
     return Response.json({ choices: [{ message: { content: JSON.stringify(value) } }] });
