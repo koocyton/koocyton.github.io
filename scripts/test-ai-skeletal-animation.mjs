@@ -22,8 +22,8 @@ try {
     fs.writeFileSync(path.join(temporary, name + ".mjs"), code);
   }
   const load = (name) => import(pathToFileURL(path.join(temporary, name + ".mjs")));
-  const { MOTION_DATA_CONTRACT, validateAnimation, animationClip, referenceData, demonstrationData, rigContext } = await load("ai-skeletal-animation/motion");
-  const { completionsUrl, modelsUrl, isDeepSeek, targetAddressSpace, listModels, planMotion, generateMotion } = await load("ai-skeletal-animation/api");
+  const { MOTION_DATA_CONTRACT, validateAnimation, animationClip, referenceData, demonstrationData, frameDelta, localMotionQuery, rigContext } = await load("ai-skeletal-animation/motion");
+  const { completionsUrl, modelsUrl, isDeepSeek, targetAddressSpace, listModels, planMotion, generateMotion, produceMotion } = await load("ai-skeletal-animation/api");
   const { parseAnimationJson } = await load("ai-skeletal-animation/response");
   const wrapped = { name: 'brace } [ and escaped "quote"', times: [0,1], nested: { text: "test" } };
   for (const content of [JSON.stringify(wrapped), `\uFEFF${JSON.stringify(wrapped)}\n`, `\`\`\`json\n${JSON.stringify(wrapped)}\n\`\`\``, `结果如下：\n${JSON.stringify(wrapped)}\n以上是结果。`, `<think>分析 {"unused":true}</think>\n${JSON.stringify(wrapped)}`]) assert.deepEqual(parseAnimationJson(content), wrapped);
@@ -240,7 +240,7 @@ try {
   assert(sent.referenceAnimations.every((reference) => reference.frameCount === 17 && reference.tracks.every((track) => track.rotations.length === 68 && track.positions.length === 51 && track.fromRestDegrees.length === 51 && track.part && track.region)));
   assert.deepEqual(sent.outputRequirements.bodyParts.find((part) => part.role === "leftUpperLeg"), { role: "leftUpperLeg", part: "左大腿", region: "左腿", bone: "LeftUpperLeg" });
   assert.equal(sent.outputRequirements.frameCount, 17); assert.equal(sent.outputRequirements.rotationsLength, 68);
-  const motionSchema = calls[1].response_format.json_schema.schema;
+  const motionSchema = calls[1].response_format.json_schema.schema.properties.animation.anyOf[0];
   assert.equal(motionSchema.properties.times.minItems, 17); assert.equal(motionSchema.properties.times.maxItems, 17);
   assert.equal(motionSchema.properties.tracks.items.properties.rotations.minItems, 68);
   assert.equal(motionSchema.properties.tracks.items.properties.rotations.maxItems, 68);
@@ -254,9 +254,11 @@ try {
   const demonstration = demonstrationData(e);
   assert.equal(demonstration.frameCount, 17);
   assert(demonstration.tracks.every((track) => track.rotations.length === 68 && track.part && track.region));
+  let revisedBody;
   globalThis.fetch = async (_url, init) => {
     const body = JSON.parse(init.body);
-    if (body.response_format.json_schema.schema.properties.intent) return Response.json({ choices: [{ message: { content: JSON.stringify({ intent: "revise", message: "抬高当前演示的手臂", references: ["walk"] }) } }] });
+    if (body.response_format.json_schema.schema.properties?.intent) return Response.json({ choices: [{ message: { content: JSON.stringify({ intent: "revise", message: "抬高当前演示的手臂", references: ["walk"] }) } }] });
+    revisedBody = body;
     const payload = JSON.parse(body.messages.at(-1).content);
     assert.equal(payload.task, "revise"); assert.equal(payload.userRequest, "把手抬高一点");
     assert.equal(payload.currentDemonstration.frameCount, 17); assert.equal(payload.referenceAnimations, undefined);
@@ -264,7 +266,28 @@ try {
   };
   const revision = await planMotion(config, [{ role: "user", content: "把手抬高一点" }], rig, signal, undefined, { name: demonstration.name, source: "当前演示" });
   assert.equal(revision.intent, "revise"); assert.deepEqual(revision.references, []);
-  assert.equal((await generateMotion(config, [{ role: "user", content: "把手抬高一点" }], rig, [], null, signal, undefined, undefined, { demonstration, userRequest: "把手抬高一点" })).name, "AI Nod");
+  assert.equal((await generateMotion(config, [{ role: "user", content: "上一轮做过挥手" }, { role: "user", content: "把手抬高一点" }], rig, [], null, signal, undefined, undefined, { demonstration, userRequest: "把手抬高一点" })).name, "AI Nod");
+  assert(!JSON.stringify(revisedBody.messages).includes("上一轮做过挥手"));
+  const speeds = frameDelta(references[1]);
+  assert.equal(speeds.parts.length, references[1].tracks.length);
+  assert(speeds.parts.every((part) => part.degreesPerSecond.length === 16));
+  const cache = new Map([["walk", references[1]]]);
+  let calculations = 0;
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body); calculations++;
+    if (calculations === 1) {
+      assert(!JSON.stringify(body.messages).includes("旧的创建对话"));
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ action: "compute", message: "先看角速度", requests: [{ op: "frameDelta", source: "walk", ids: [] }], animation: {} }) } }] });
+    }
+    const followUp = JSON.parse(body.messages.at(-1).content);
+    assert(followUp.localResults[0].parts.length > 0);
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ action: "animate", message: "可以生成", requests: [], animation: value }) } }] });
+  };
+  const produced = await produceMotion(config, [{ role: "user", content: "旧的创建对话" }], rig, [], null, signal, undefined, {
+    revision: { demonstration, userRequest: "把手抬高一点" },
+    execute: (requests) => localMotionQuery(e, requests, cache, signal),
+  });
+  assert.equal(produced.name, "AI Nod"); assert.equal(calculations, 2);
   let wrappedRequests = 0;
   const planObject = { intent: "create", message: "使用两个参考", references: ["idle", "walk"] };
   globalThis.fetch = async () => { wrappedRequests++; return Response.json({ choices: [{ message: { content: `\`\`\`json\n${JSON.stringify(planObject)}\n\`\`\`` } }] }); };

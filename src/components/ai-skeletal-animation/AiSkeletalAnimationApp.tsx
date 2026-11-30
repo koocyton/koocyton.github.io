@@ -6,8 +6,8 @@ import { Icon } from "../skeletal-animation/Icons";
 import { PRESETS, ROLES, type MotionSettings } from "@/lib/skeletal-animation/presets";
 import type { ModelInfo, MotionEngine, GameClip } from "@/lib/skeletal-animation/engine";
 import { loadSavedCalibration } from "@/lib/skeletal-animation/calibration-storage";
-import { animationClip, demonstrationData, referenceData, rigContext, validateAnimation, type AnimationData } from "@/lib/ai-skeletal-animation/motion";
-import { completionsUrl, isDeepSeek, listModels, planMotion, generateMotion, type ApiSettings, type ChatMessage } from "@/lib/ai-skeletal-animation/api";
+import { animationClip, demonstrationData, localMotionQuery, referenceData, rigContext, validateAnimation, type AnimationData, type SampledMotion } from "@/lib/ai-skeletal-animation/motion";
+import { completionsUrl, isDeepSeek, listModels, planMotion, produceMotion, type ApiSettings, type ChatMessage } from "@/lib/ai-skeletal-animation/api";
 import "./ai-skeletal-animation.css";
 
 type Message = ChatMessage & { id: string; error?: boolean; references?: string[] };
@@ -154,18 +154,25 @@ export default function AiSkeletalAnimationApp() {
       const generationHistory: ChatMessage[] = [...history, { role: "assistant", content: plan.message }];
       let refs: Awaited<ReturnType<typeof referenceData>> = [];
       let revision: { demonstration: unknown; userRequest: string } | undefined;
+      const cache = new Map<string, SampledMotion>();
       if (plan.intent === "revise") {
         setPhase("正在读取当前演示动画的核心数据…");
         const demonstration = demonstrationData(e);
+        cache.set("demonstration", demonstration);
         revision = { demonstration, userRequest: text };
         controller.signal.throwIfAborted();
-        setPhase("正在把你的需求和当前演示发送给 AI 修改…");
+        setPhase("正在把当前需求发给 AI 修改，不携带之前的对话…");
       } else {
         setSelectedRefs(plan.references); setPhase(`正在读取并发送 ${plan.references.length} 个参考动作的关键帧…`);
         refs = await referenceData(e, plan.references, controller.signal);
+        refs.forEach((reference) => cache.set(reference.id, reference));
         controller.signal.throwIfAborted(); setPhase(`正在发送 ${refs.length} 个参考动作的骨架、位移和旋转数据，AI 正在制作新动画…`);
       }
-      const output = await generateMotion({ ...settings }, generationHistory, rig, refs, null, controller.signal, undefined, setPhase, revision);
+      const execute = async (requests: Parameters<typeof localMotionQuery>[1]) => {
+        setPhase("AI 需要更多判断，正在本地计算…");
+        return localMotionQuery(e, requests, cache, controller.signal);
+      };
+      const output = await produceMotion({ ...settings }, plan.intent === "revise" ? [] : generationHistory, rig, refs, null, controller.signal, setPhase, { revision, execute });
       controller.signal.throwIfAborted();
       const roles = Object.fromEntries(Object.entries(e.settings?.mapping ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
       const validate = (value: unknown) => validateAnimation(value, info.bones.map((b) => b.name), rig.rootLocalHeight, e.settings?.mapping.hips, rig.rootRestPosition, roles);
@@ -175,7 +182,7 @@ export default function AiSkeletalAnimationApp() {
         if (!errorText(error).startsWith("AI 动画数据无效：")) throw error;
         controller.signal.throwIfAborted();
         setPhase("动画数据未通过校验，AI 正在修正一次…");
-        const corrected = await generateMotion({ ...settings }, generationHistory, rig, refs, null, controller.signal, { error: errorText(error), animation: output }, setPhase, revision);
+        const corrected = await produceMotion({ ...settings }, plan.intent === "revise" ? [] : generationHistory, rig, refs, null, controller.signal, setPhase, { revision, repair: { error: errorText(error), animation: output }, execute });
         controller.signal.throwIfAborted();
         try { data = validate(corrected); }
         catch (correctionError) { throw Error(`AI 修正后仍未通过校验：${errorText(correctionError)}。本次未添加动画，请调整描述后重试。`); }

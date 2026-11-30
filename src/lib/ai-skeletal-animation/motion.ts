@@ -217,6 +217,54 @@ export function demonstrationData(engine: MotionEngine) {
   sampled.rootMotion.enabled = Boolean(baked.gameMetadata?.rootMotion);
   return sampled;
 }
+export type LocalRequest = { op?: string; source?: string; ids?: string[] };
+export type SampledMotion = { id: string; duration: number; tracks: { role: string | null; part: string; region: string; rotations: number[] }[]; rootPositions: number[] };
+/** Angular speed between the 17 sampled frames. The model asks for this instead of inventing the arithmetic. */
+export function frameDelta(sample: SampledMotion) {
+  const interval = sample.duration / (OUTPUT_FRAME_COUNT - 1);
+  const parts = sample.tracks.map((track) => {
+    const degreesPerSecond: number[] = [];
+    for (let i = 1; i < OUTPUT_FRAME_COUNT; i++) {
+      const previous = new T.Quaternion().fromArray(track.rotations, (i - 1) * 4);
+      const current = new T.Quaternion().fromArray(track.rotations, i * 4);
+      degreesPerSecond.push(round(2 * Math.acos(Math.min(1, Math.abs(previous.dot(current)))) * 180 / Math.PI / interval));
+    }
+    return { role: track.role, part: track.part, region: track.region, degreesPerSecond, maxDegreesPerSecond: round(Math.max(...degreesPerSecond)) };
+  });
+  const rootSpeed: number[] = [];
+  for (let i = 1; i < OUTPUT_FRAME_COUNT && sample.rootPositions.length >= OUTPUT_FRAME_COUNT * 3; i++) {
+    rootSpeed.push(round(new T.Vector3().fromArray(sample.rootPositions, i * 3).distanceTo(new T.Vector3().fromArray(sample.rootPositions, (i - 1) * 3)) / interval));
+  }
+  return { parts, rootSpeed };
+}
+/** Run only the named local queries. Never execute text or code returned by the model. */
+export async function localMotionQuery(engine: MotionEngine, requests: LocalRequest[], cache: Map<string, SampledMotion>, signal?: AbortSignal) {
+  const results = [];
+  for (const request of requests.slice(0, 4)) {
+    signal?.throwIfAborted();
+    const op = request?.op;
+    try {
+      if (op === "references") {
+        const ids = [...new Set(request.ids ?? [])].filter((id) => PRESETS.some((preset) => preset.id === id)).slice(0, 6);
+        if (!ids.length) { results.push({ op, error: "没有可采样的预置动作。" }); continue; }
+        const animations = await referenceData(engine, ids, signal);
+        animations.forEach((animation) => cache.set(animation.id, animation));
+        results.push({ op, ids, animations });
+      } else if (op === "demonstration") {
+        const animation = demonstrationData(engine);
+        cache.set("demonstration", animation);
+        results.push({ op, animation });
+      } else if (op === "frameDelta") {
+        const sample = cache.get(request.source ?? "");
+        if (!sample) { results.push({ op, source: request.source ?? "", error: "尚未采样该动画。请先请求 references 或 demonstration。" }); continue; }
+        results.push({ op, source: request.source, name: sample.id, ...frameDelta(sample) });
+      } else results.push({ op: op ?? "", error: "不支持的本地操作。" });
+    } catch (error) {
+      results.push({ op: op ?? "", error: error instanceof Error ? error.message : "本地计算失败。" });
+    }
+  }
+  return results;
+}
 function fail(message: string): never { throw new Error(`AI 动画数据无效：${message}`); }
 function numbers(value: unknown, label: string): number[] {
   if (!Array.isArray(value) || value.some((n) => typeof n !== "number" || !Number.isFinite(n))) fail(`${label} 必须是有限数值数组`);
