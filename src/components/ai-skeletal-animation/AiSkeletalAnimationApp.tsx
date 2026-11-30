@@ -7,10 +7,22 @@ import { PRESETS, ROLES, type MotionSettings } from "@/lib/skeletal-animation/pr
 import type { ModelInfo, MotionEngine, GameClip } from "@/lib/skeletal-animation/engine";
 import { loadSavedCalibration } from "@/lib/skeletal-animation/calibration-storage";
 import { animationClip, demonstrationData, localMotionQuery, referenceData, rigContext, validateAnimation, type AnimationData, type SampledMotion } from "@/lib/ai-skeletal-animation/motion";
-import { completionsUrl, isDeepSeek, listModels, planMotion, produceMotion, type ApiSettings, type ChatMessage } from "@/lib/ai-skeletal-animation/api";
+import { completionsUrl, isDeepSeek, listModels, planMotion, produceMotion, type ApiExchange, type ApiSettings, type ChatMessage } from "@/lib/ai-skeletal-animation/api";
 import "./ai-skeletal-animation.css";
 
-type Message = ChatMessage & { id: string; error?: boolean; references?: string[] };
+type Message = ChatMessage & { id: string; error?: boolean; references?: string[]; exchanges?: ApiExchange[] };
+function formatBody(text: string) {
+  try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
+}
+function ExchangeTrace({ items, onOpen }: { items: ApiExchange[]; onOpen: (title: string, text: string) => void }) {
+  if (!items.length) return null;
+  return <pre className="aim-trace">{items.map((item, index) => {
+    const last = index === items.length - 1, only = items.length === 1;
+    const head = index === 0 ? "» ┳ " : last ? "└ " : "├ ";
+    const tail = only || last ? "    └ " : "│   └ ";
+    return <div key={`${item.url}-${index}`}><div>{head}post  {item.url.replace(/^https?:\/\//, "")} <button type="button" className="aim-trace-body" onClick={() => onOpen("request body", item.request)}>{"{request_body}"}</button></div><div>{tail}<button type="button" className="aim-trace-body" onClick={() => onOpen("response body", item.response)}>{"{response_body}"}</button></div></div>;
+  })}</pre>;
+}
 type Created = { id: string; clip: GameClip; data: AnimationData; references: string[] };
 const INITIAL: ApiSettings = { baseUrl: "https://api.openai.com/v1", apiKey: "", model: "gpt-4.1" };
 const SUGGESTIONS = ["生成一个轻松的招手动画", "制作一个蓄力后向前挥剑的动作", "生成一个小心翼翼的潜行动画"];
@@ -28,7 +40,8 @@ export default function AiSkeletalAnimationApp() {
   const [settings, setSettings] = useState<ApiSettings>(INITIAL), [panel, setPanel] = useState<"chat" | "settings">("chat");
   const modelsRequest = useRef<AbortController | null>(null), modelsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [models, setModels] = useState<string[]>([]), [modelsStatus, setModelsStatus] = useState<"idle" | "loading" | "loaded" | "error">("idle"), [modelsError, setModelsError] = useState("");
-  const [input, setInput] = useState(""), [messages, setMessages] = useState<Message[]>([]), [phase, setPhase] = useState("");
+  const [input, setInput] = useState(""), [messages, setMessages] = useState<Message[]>([]), [phase, setPhase] = useState(""), [liveExchanges, setLiveExchanges] = useState<ApiExchange[]>([]), [bodyView, setBodyView] = useState<{ title: string; text: string } | null>(null);
+  const exchanges = useRef<ApiExchange[]>([]);
   const [busy, setBusy] = useState(false), [loading, setLoading] = useState(false), [exporting, setExporting] = useState(false), [notice, setNotice] = useState("");
   const [created, setCreated] = useState<Created[]>([]), [active, setActive] = useState(""), [selectedRefs, setSelectedRefs] = useState<string[]>([]);
   const [playing, setPlaying] = useState(true), [loop, setLoop] = useState(true), [time, setTime] = useState(0), [duration, setDuration] = useState(4), [skeleton, setSkeleton] = useState(false), [grid, setGrid] = useState(true);
@@ -137,7 +150,10 @@ export default function AiSkeletalAnimationApp() {
     if (endpoint.hostname === "api.openai.com" && !settings.apiKey.trim()) { setPanel("settings"); setNotice("请先填写 OpenAI API Key。"); return; }
     const analysis = e.analyze(mapping, e.settings?.calibration);
     if (analysis.issues.some((issue) => issue.severity === "error")) { setRigOpen(true); setNotice("请先修正骨骼映射中的错误，再生成动画。"); return; }
-    locked.current = true; setBusy(true); setPanel("chat"); setInput(""); setSelectedRefs([]);
+    locked.current = true; setBusy(true); setPanel("chat"); setInput(""); setSelectedRefs([]); setBodyView(null);
+    exchanges.current = []; setLiveExchanges([]);
+    const onExchange = (exchange: ApiExchange) => { exchanges.current = [...exchanges.current, exchange]; setLiveExchanges(exchanges.current); };
+    const takeExchanges = () => { const snapshot = exchanges.current; exchanges.current = []; setLiveExchanges([]); return snapshot; };
     const controller = new AbortController(); request.current = controller;
     const history: ChatMessage[] = [...messages.filter((m) => !m.error).map(({ role, content }) => ({ role, content })), { role: "user", content: text }];
     setMessages((m) => [...m, { id: crypto.randomUUID(), role: "user", content: text }]);
@@ -147,9 +163,9 @@ export default function AiSkeletalAnimationApp() {
       const demonstrating = current ? { name: current.data.name, source: "已生成动画" } : active.startsWith("preset:") ? { name: PRESETS.find((item) => `preset:${item.id}` === active)?.name ?? "预置预览", source: "预置预览" } : original ? { name: original.name, source: "模型原有动画" } : { name: preset?.name ?? "当前演示", source: "正在播放的动作" };
       setPhase("AI 正在判断这是新创建还是修改当前演示…");
       const rig = rigContext(e);
-      const plan = await planMotion({ ...settings }, history, rig, controller.signal, setPhase, demonstrating);
+      const plan = await planMotion({ ...settings }, history, rig, controller.signal, setPhase, demonstrating, onExchange);
       controller.signal.throwIfAborted();
-      addMessage(plan.message, { references: plan.references });
+      addMessage(plan.message, { references: plan.references, ...(plan.intent === "chat" ? { exchanges: takeExchanges() } : {}) });
       if (plan.intent === "chat") return;
       const generationHistory: ChatMessage[] = [...history, { role: "assistant", content: plan.message }];
       let refs: Awaited<ReturnType<typeof referenceData>> = [];
@@ -172,7 +188,7 @@ export default function AiSkeletalAnimationApp() {
         setPhase("AI 需要更多判断，正在本地计算…");
         return localMotionQuery(e, requests, cache, controller.signal);
       };
-      const output = await produceMotion({ ...settings }, plan.intent === "revise" ? [] : generationHistory, rig, refs, null, controller.signal, setPhase, { revision, execute });
+      const output = await produceMotion({ ...settings }, plan.intent === "revise" ? [] : generationHistory, rig, refs, null, controller.signal, setPhase, { revision, execute, onExchange });
       controller.signal.throwIfAborted();
       const roles = Object.fromEntries(Object.entries(e.settings?.mapping ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
       const validate = (value: unknown) => validateAnimation(value, info.bones.map((b) => b.name), rig.rootLocalHeight, e.settings?.mapping.hips, rig.rootRestPosition, roles);
@@ -182,7 +198,7 @@ export default function AiSkeletalAnimationApp() {
         if (!errorText(error).startsWith("AI 动画数据无效：")) throw error;
         controller.signal.throwIfAborted();
         setPhase("动画数据未通过校验，AI 正在修正一次…");
-        const corrected = await produceMotion({ ...settings }, plan.intent === "revise" ? [] : generationHistory, rig, refs, null, controller.signal, setPhase, { revision, repair: { error: errorText(error), animation: output }, execute });
+        const corrected = await produceMotion({ ...settings }, plan.intent === "revise" ? [] : generationHistory, rig, refs, null, controller.signal, setPhase, { revision, repair: { error: errorText(error), animation: output }, execute, onExchange });
         controller.signal.throwIfAborted();
         try { data = validate(corrected); }
         catch (correctionError) { throw Error(`AI 修正后仍未通过校验：${errorText(correctionError)}。本次未添加动画，请调整描述后重试。`); }
@@ -191,9 +207,9 @@ export default function AiSkeletalAnimationApp() {
       setCreated((clips) => [...clips, { id, clip, data, references: plan.references }]);
       e.useClip(clip); e.playing = true; setActive(id); setTime(0); setDuration(clip.duration); setPlaying(true); setLoop(e.loop);
       const summary = `${data.duration.toFixed(2)} 秒，${data.tracks.length} 条骨骼轨道，${data.loop ? "循环播放" : "单次播放"}。${data.normalization?.length ? `${data.normalization.join("；")}。` : ""}`;
-      addMessage(plan.intent === "revise" ? `已按当前演示修改为「${data.name}」：${summary}可以继续说明要改的地方，或下载包含此动画的 GLB。` : `已新建「${data.name}」：${summary}可以继续描述新动作或修改，或下载包含此动画的 GLB。`);
+      addMessage(plan.intent === "revise" ? `已按当前演示修改为「${data.name}」：${summary}可以继续说明要改的地方，或下载包含此动画的 GLB。` : `已新建「${data.name}」：${summary}可以继续描述新动作或修改，或下载包含此动画的 GLB。`, { exchanges: takeExchanges() });
     } catch (error) {
-      addMessage(controller.signal.aborted ? "已停止生成，本次未添加动画。可以修改描述后重试。" : errorText(error), { error: true });
+      addMessage(controller.signal.aborted ? "已停止生成，本次未添加动画。可以修改描述后重试。" : errorText(error), { error: true, exchanges: takeExchanges() });
     } finally { if (request.current === controller) request.current = null; locked.current = false; setBusy(false); setPhase(""); }
   }
   async function exportGlb() {
@@ -266,7 +282,8 @@ export default function AiSkeletalAnimationApp() {
           <div className="aim-connection-summary"><span className="aim-model">{settings.model || "未设置模型"}</span><button onClick={() => setPanel("settings")}>{settings.apiKey ? "调整连接" : "配置 API Key"}<Icon name="chevron" size={13} /></button></div>
           <div className="aim-chat" aria-live="polite" aria-relevant="additions text">
             {!messages.length && <div className="aim-welcome"><div className="aim-spark">✧</div><span className="aim-eyebrow">FROM WORDS TO MOTION</span><h1>想让角色<br />做些什么？</h1><p>描述一段新动作时，AI 会挑选 2–6 个相近参考并新建动画。若是在改当前演示，AI 会读取这份动画的核心数据后再修改。</p><div className="aim-suggestions">{SUGGESTIONS.map((text) => <button key={text} onClick={() => setInput(text)} disabled={activity}><Icon name="plus" size={15} />{text}</button>)}</div><div className="aim-flow">新创建或修改 <span>·</span> 读取核心数据 <span>·</span> 生成动作</div></div>}
-            {messages.map((m) => <div key={m.id} className={`aim-message ${m.role === "user" ? "is-user" : ""} ${m.error ? "is-error" : ""}`}><span className="aim-message-role">{m.role === "user" ? "你" : "MOTION AI"}</span><div>{m.content}</div>{Boolean(m.references?.length) && <div className="aim-reference-tags">{m.references!.map((id) => <span key={id}><Icon name="layers" size={12} />{PRESETS.find((p) => p.id === id)?.name}</span>)}</div>}</div>)}
+            {messages.map((m) => <div key={m.id} className={`aim-message ${m.role === "user" ? "is-user" : ""} ${m.error ? "is-error" : ""}`}><span className="aim-message-role">{m.role === "user" ? "你" : "MOTION AI"}</span><div>{m.content}</div>{Boolean(m.references?.length) && <div className="aim-reference-tags">{m.references!.map((id) => <span key={id}><Icon name="layers" size={12} />{PRESETS.find((p) => p.id === id)?.name}</span>)}</div>}{m.exchanges && <ExchangeTrace items={m.exchanges} onOpen={(title, text) => setBodyView({ title, text })} />}</div>)}
+            {liveExchanges.length > 0 && <ExchangeTrace items={liveExchanges} onOpen={(title, text) => setBodyView({ title, text })} />}
             {phase && <div className="aim-progress" role="status"><span className="aim-spinner" />{phase}</div>}<div ref={chatEnd} />
           </div>
           <div className="aim-compose-area">{selectedRefs.length > 0 && <div className="aim-active-refs">本次新建参考：{selectedRefs.map((id) => PRESETS.find((p) => p.id === id)?.name).join("、")}</div>}<div className="aim-editing">正在演示「{activeName}」。新动作会新建；说明要改哪里，则会修改这份演示。</div><form onSubmit={(event) => void send(event)} className="aim-composer"><textarea aria-label="描述你想制作或修改的动画" placeholder="例如：让角色开心地挥手；或把当前动作改慢一点…" value={input} maxLength={4000} disabled={busy || loading} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} /><div><span>Enter 发送 · Shift + Enter 换行</span>{busy ? <button type="button" className="aim-send" onClick={() => request.current?.abort()}>停止</button> : <button className="aim-send" type="submit" disabled={!input.trim() || !info?.bones.length || activity}>发送</button>}</div></form><p className="aim-privacy">仅发送骨架与动作数据，模型网格和纹理留在本地。</p></div>
@@ -275,5 +292,6 @@ export default function AiSkeletalAnimationApp() {
       </aside>
     </div>
     {notice && <div className="aim-toast" role="status"><Icon name="info" /><span>{notice}</span><button aria-label="关闭提示" onClick={() => setNotice("")}><Icon name="close" size={16} /></button></div>}
+    {bodyView && <div className="aim-body-window" role="dialog" aria-label={bodyView.title}><header><strong>{bodyView.title}</strong><button type="button" onClick={() => setBodyView(null)}>关闭</button></header><pre>{formatBody(bodyView.text)}</pre></div>}
   </div>;
 }

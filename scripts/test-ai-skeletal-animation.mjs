@@ -453,6 +453,13 @@ try {
   assert.equal((await fetch(modelUrl, { method: "POST", headers: { Authorization: "Bearer proxy-token" } })).status, 405);
   assert.equal((await fetch(modelUrl + "/other", { headers: { Authorization: "Bearer proxy-token" } })).status, 404);
   assert.equal((await post("proxy-token", " ".repeat(2 * 1024 * 1024 + 1))).status, 413);
+  const traced = [];
+  globalThis.fetch = async () => Response.json({ choices: [{ message: { content: JSON.stringify({ intent: "chat", message: "好", references: [] }) } }] });
+  await planMotion(config, [{ role: "user", content: "看请求" }], rig, signal, undefined, undefined, (exchange) => traced.push(exchange));
+  assert.equal(traced.length, 1);
+  assert.equal(traced[0].url, "https://api.openai.com/v1/chat/completions");
+  assert(traced[0].request.includes("看请求"));
+  assert(traced[0].response.includes("好"));
   console.log("PASS: core-data protocol, rest geometry/ancestor scales, authored root trajectories, position/quaternion sampling, GLB append/reimport playback, timeline correction, provider protocols and proxy checks.");
 } finally {
   globalThis.fetch = originalFetch;
