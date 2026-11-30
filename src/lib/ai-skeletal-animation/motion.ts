@@ -64,7 +64,7 @@ export const MOTION_DATA_CONTRACT = {
   },
   output: {
     fields: "只返回 {name,duration,loop,times,tracks:[{bone,role,rotations}],rootPositions}。每条轨道的 role 与 bone 必须是 outputRequirements.bodyParts 里的同一部位，不能把一个部位的旋转写到另一个部位。times 必须恰好 17 个数，每条 rotations 必须恰好 68 个数，rootPositions 必须为 0 或 51 个数。参考数据已经是这个长度；返回时按新 duration 重写时间值，不能少最后一帧变成 16 帧或 64 个数。",
-    constraints: "保持骨长与默认缩放。仅 rootBone 可以平移；其他骨骼保留默认局部位置，不输出缩放轨道。无需根移动时 rootPositions=[]；需要移动时返回绝对局部坐标，不要把 displacements 直接当作 rootPositions。",
+    constraints: "保持骨长、默认缩放和父子关节连接。运动中不能拉伸骨段，不能让关节错位或断开链接。仅 rootBone 可以平移；其他骨骼保留默认局部位置，不输出缩放轨道。无需根移动时 rootPositions=[]；需要移动时返回绝对局部坐标，不要把 displacements 直接当作 rootPositions。新动画以参考动画中的连接关系为基准，并按现实中的支撑、接触和屈伸推导。",
     application: "客户端校验后创建新的 Three.js AnimationClip，加入当前角色动画列表；导出 GLB 时保留原动画并追加新动画。",
   },
 } as const;
