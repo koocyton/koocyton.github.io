@@ -143,7 +143,8 @@ async function completion(settings: ApiSettings, messages: {role: string; conten
     let body: unknown = null;
     try { body = responseText ? JSON.parse(responseText) : null; } catch { body = null; }
     if (!response.ok) throw responseError(response, body, settings.apiKey, endpoint, "API 请求失败");
-    const result = body && typeof body === "object" && "choices" in body ? body.choices?.[0] : undefined;
+    const choices = body && typeof body === "object" && "choices" in body && Array.isArray(body.choices) ? body.choices : [];
+    const result = choices[0] as { message?: { refusal?: string; content?: unknown }; finish_reason?: string } | undefined;
     if (result?.message?.refusal) throw Error(`模型未生成动画：${result.message.refusal}`);
     if (result?.finish_reason === "length") throw Error("AI 输出达到长度上限，请缩短动画或减少关键帧后重试。");
     const content = result?.message?.content;

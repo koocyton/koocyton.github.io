@@ -146,7 +146,7 @@ function sampleCore(engine: MotionEngine, clip: T.AnimationClip, settings: Motio
     return times.flatMap((t) => Array.from(interpolant.evaluate(t)).slice(0, size).map(round));
   };
   const roleByBone = new Map(Object.entries(settings.mapping).flatMap(([role, name]) => name ? [[name, role] as const] : []));
-  const roleOrder = new Map(ROLES.map(([role], index) => [role, index]));
+  const roleOrder = new Map<string, number>(ROLES.map(([role], index) => [role, index]));
   const rootPositions = clip.tracks.filter((t) => t.name === `${settings.mapping.hips}.position`).flatMap((t) => sample(t, 3));
   const rootVectors = times.flatMap((_, i) => rootPositions.length ? [new T.Vector3().fromArray(rootPositions, i * 3)] : []);
   const start = rootVectors[0];
