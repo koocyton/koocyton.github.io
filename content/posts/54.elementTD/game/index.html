@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#111310">
+  <meta name="description" content="重温 2007 年 Flash Element TD。完整原版地图、39 波敌人、防御塔、研究系统与音效，在现代浏览器中运行。">
+  <title>Flash Element TD · 2007 经典原版</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script src="vendor/ruffle/ruffle.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="arcade" id="arcade">
+    <header class="topbar">
+      <a class="brand" href="index.html" aria-label="Flash Element TD 首页"><span class="brand-icon" aria-hidden="true">✦</span><span>ELEMENT <b>TD</b></span><span class="edition">2007 CLASSIC</span></a>
+      <nav class="toolbar" aria-label="游戏控制">
+        <button id="pause" title="暂停 / 继续（P）" aria-label="暂停游戏" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg><span>暂停</span></button>
+        <button id="sound" title="开启 / 关闭音效（M）" aria-label="关闭音效" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4 6 8H3v8h3l5 4V4ZM15 8c3 2 3 6 0 8M18 5c5 4 5 10 0 14"/></svg><span>音效</span></button>
+        <button id="fullscreen" title="全屏（F）" aria-label="进入全屏"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/></svg><span>全屏</span></button>
+        <span class="divider"></span>
+        <button id="help" title="玩法与资料（?）" aria-label="打开玩法说明"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-1 .5-1.5 1-1.5 2M12 17h.01"/></svg><span>玩法</span></button>
+      </nav>
+    </header>
+    <section class="play-area" aria-label="Flash Element TD 游戏">
+      <div class="game-frame" id="game-frame">
+        <div id="player" aria-label="游戏画面"></div>
+        <div class="loading" id="loading" role="status"><span class="loader-symbol">✦</span><strong>FLASH ELEMENT TD</strong><span id="load-message">正在载入经典原版…</span><div class="load-track"><i></i></div><button id="retry" hidden>重新载入</button></div>
+        <div class="pause-overlay" id="pause-overlay" hidden><span>游戏已暂停</span><button id="resume">继续游戏 <kbd>P</kbd></button></div>
+      </div>
+    </section>
+    <footer class="bottom-bar"><span><i class="pixel-leaf" aria-hidden="true"></i> 建造 · 升级 · 守住每一波</span><div><button id="size" title="切换原始尺寸">自适应画面</button><span class="footer-divider">/</span><button id="restart">重新开始</button></div><span class="credit">A GAME BY DAVID SCOTT</span></footer>
+    <div class="toast" id="toast" role="status" hidden></div>
+  </main>
+  <dialog id="guide" aria-labelledby="guide-title">
+    <div class="dialog-top"><span class="eyebrow">THE ORIGINAL · 2007</span><button class="close" id="close-guide" aria-label="关闭说明">×</button></div>
+    <h1 id="guide-title">一条路，39 波挑战。</h1><p class="intro">在草地上建塔，消灭沿路前进的敌人。把金币留在手里赚取利息，或投入防线——每一轮都要做出选择。</p>
+    <div class="guide-grid"><section><h2>如何开始</h2><ol><li>在右侧选一座塔，再点击草地建造。</li><li>点击 <b>Start</b> 放出第一波敌人。</li><li>清完一波后，点击 <b>Next Level</b> 继续。</li><li>点击已建的塔，选择 <b>Upgrade</b> 升级或 <b>Sell</b> 出售。</li></ol></section><section><h2>研究与经济</h2><p>每完成 7 波获得木材。在 <b>Research</b> 中解锁水、火、土元素，或提高利率。集齐三种元素后可建造组合塔。</p><p>每轮结束时，剩余金币按利率结算利息。漏怪会损失生命，敌人会再次绕行。</p></section></div>
+    <section class="towers-guide"><h2>你的防线</h2><div class="tower-list"><span><i class="dot arrow"></i><b>Arrow</b> 箭塔 · 通用攻击</span><span><i class="dot cannon"></i><b>Cannon</b> 炮塔 · 地面范围伤害</span><span><i class="dot air"></i><b>Air</b> 防空塔 · 对空攻击</span><span><i class="dot water"></i><b>Water</b> 水元素 · 减速</span><span><i class="dot fire"></i><b>Fire</b> 火元素 · 范围伤害</span><span><i class="dot earth"></i><b>Earth</b> 土元素 · 重击</span><span><i class="dot combo"></i><b>Combo</b> 组合塔 · 三元素解锁</span></div></section>
+    <section class="keys"><h2>浏览器快捷键</h2><span><kbd>P</kbd> 暂停 / 继续</span><span><kbd>M</kbd> 音效</span><span><kbd>F</kbd> 全屏</span><span><kbd>?</kbd> 说明</span><span><kbd>U</kbd> 升级所选塔</span><span><kbd>S</kbd> 出售所选塔</span><span><kbd>H</kbd> / <kbd>Space</kbd> 显示血量</span><span><kbd>Esc</kbd> 取消建塔</span><p>建塔、升级、研究和开始下一波使用原版画面内的鼠标操作。</p></section>
+    <details><summary>关于这个版本与研究资料</summary><p>这是对原版的浏览器兼容恢复：基于完整的 181,320 字节原始 SWF，移除了两个已失效的广告和统计调用。其余 506 个顶层数据块逐字节保留，包括地图、美术、42 段音效、39 波数据和全部战斗逻辑。浏览器运行时为本地打包的 Ruffle 0.8.0，无需 Flash 插件或外部 CDN。</p><p>游戏及原始素材 © David Scott。旧版网络排行榜服务已失效。本项目没有替代或伪造在线排行榜。</p><p><a href="https://www.youtube.com/watch?v=Vv0AS0EKePM&t=65s" target="_blank" rel="noopener noreferrer">参考视频</a> · <a href="https://www.newgrounds.com/portal/view/362047" target="_blank" rel="noopener noreferrer">原作者发布页</a> · <a href="https://enbiggen.itch.io/flash-element-td" target="_blank" rel="noopener noreferrer">作者后来的重制版</a> · <a href="https://github.com/vesche/flash-games" target="_blank" rel="noopener noreferrer">原版存档来源</a> · <a href="https://ruffle.rs/" target="_blank" rel="noopener noreferrer">Ruffle</a></p></details>
+  </dialog>
+  <dialog id="restart-dialog" aria-labelledby="restart-title"><div class="dialog-top"><span class="eyebrow">NEW GAME</span><button class="close" id="cancel-restart" aria-label="取消">×</button></div><h2 id="restart-title">重新开始这一局？</h2><p>当前对局进度将清空。</p><div class="dialog-actions"><button id="keep-playing">继续当前对局</button><button id="confirm-restart" class="primary">重新开始</button></div></dialog>
+</body>
+</html>
