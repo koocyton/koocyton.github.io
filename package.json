@@ -8,7 +8,7 @@
     "dev": "next dev",
     "dev:webpack": "npm run sync:post-assets && rm -rf .next/dev && next dev --webpack",
     "prebuild": "npm run sync:post-assets",
-    "build": "next build",
+    "build": "next build --webpack",
     "start": "next start",
     "lint": "next lint",
     "test:skeletal-animation": "node scripts/test-skeletal-animation.mjs",
