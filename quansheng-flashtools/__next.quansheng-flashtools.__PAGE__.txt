@@ -3,5 +3,5 @@
 3:I[5340,["207","static/chunks/app/quansheng-flashtools/page-4a31047e4da8632a.js"],"default"]
 4:I[484,[],"OutletBoundary"]
 5:"$Sreact.suspense"
-0:{"buildId":"Hhgw80cjMB9CFjCIijar5","rsc":["$","$1","c",{"children":[[["$","$L2",null,{}],["$","div",null,{"className":"max-w-5xl mx-auto px-5 pb-10","children":["$","$L3",null,{}]}]],null,["$","$L4",null,{"children":["$","$5",null,{"name":"Next.MetadataOutlet","children":"$@6"}]}]]}],"loading":null,"isPartial":false}
+0:{"buildId":"oe2NpS_7nFtcasUIMAjeR","rsc":["$","$1","c",{"children":[[["$","$L2",null,{}],["$","div",null,{"className":"max-w-5xl mx-auto px-5 pb-10","children":["$","$L3",null,{}]}]],null,["$","$L4",null,{"children":["$","$5",null,{"name":"Next.MetadataOutlet","children":"$@6"}]}]]}],"loading":null,"isPartial":false}
 6:null

@@ -1,3 +1,3 @@
 :HL["/_next/static/css/2ac75f797f8cfb8a.css","style"]
 :HL["/_next/static/css/73fc2dca5a186006.css","style"]
-0:{"buildId":"Hhgw80cjMB9CFjCIijar5","tree":{"name":"","paramType":null,"paramKey":"","hasRuntimePrefetch":false,"slots":{"children":{"name":"star-war-history","paramType":null,"paramKey":"star-war-history","hasRuntimePrefetch":false,"slots":{"children":{"name":"__PAGE__","paramType":null,"paramKey":"__PAGE__","hasRuntimePrefetch":false,"slots":null,"isRootLayout":false}},"isRootLayout":false}},"isRootLayout":true},"staleTime":300}
+0:{"buildId":"oe2NpS_7nFtcasUIMAjeR","tree":{"name":"","paramType":null,"paramKey":"","hasRuntimePrefetch":false,"slots":{"children":{"name":"star-war-history","paramType":null,"paramKey":"star-war-history","hasRuntimePrefetch":false,"slots":{"children":{"name":"__PAGE__","paramType":null,"paramKey":"__PAGE__","hasRuntimePrefetch":false,"slots":null,"isRootLayout":false}},"isRootLayout":false}},"isRootLayout":true},"staleTime":300}
